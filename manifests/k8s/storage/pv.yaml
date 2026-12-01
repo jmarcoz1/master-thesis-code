@@ -1,0 +1,118 @@
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-mysql
+  labels:
+    app.kubernetes.io/part-of: actaas
+    volume: mysql
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: actaas-local
+  hostPath:
+    path: /data/actaas/mysql
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-postgres
+  labels:
+    app.kubernetes.io/part-of: actaas
+    volume: postgres
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: actaas-local
+  hostPath:
+    path: /data/actaas/postgres
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-geany
+  labels:
+    app.kubernetes.io/part-of: actaas
+    volume: geany
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: actaas-local
+  hostPath:
+    path: /data/actaas/geany
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-jupyter
+  labels:
+    app.kubernetes.io/part-of: actaas
+    volume: jupyter
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: actaas-local
+  hostPath:
+    path: /data/actaas/jupyter
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-spyder
+  labels:
+    app.kubernetes.io/part-of: actaas
+    volume: spyder
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: actaas-local
+  hostPath:
+    path: /data/actaas/spyder
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-jenkins
+  labels:
+    app.kubernetes.io/part-of: actaas
+    volume: jenkins
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: actaas-local
+  hostPath:
+    path: /data/actaas/jenkins
+    type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-keycloak
+  labels:
+    app.kubernetes.io/part-of: actaas
+    volume: keycloak
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes: ["ReadWriteOnce"]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: actaas-local
+  hostPath:
+    path: /data/actaas/keycloak
+    type: DirectoryOrCreate

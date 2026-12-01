@@ -1,0 +1,16 @@
+# Gitea -> Keycloak por su emisor público (https://158.42.104.51:31443, proxy de borde) para el SSO OIDC.
+# Se permiten el pod del proxy (destino tras el DNAT del NodePort) y la IP pública como respaldo.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gitea-egress-keycloak, namespace: git, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: gitea}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: actaas}}
+          podSelector: {matchLabels: {app: actaas-edge}}
+      ports: [{protocol: TCP, port: 8443}]
+    - to:
+        - ipBlock: {cidr: 158.42.104.51/32}
+      ports: [{protocol: TCP, port: 31443}]

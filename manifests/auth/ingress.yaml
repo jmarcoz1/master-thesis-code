@@ -1,0 +1,122 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: actaas-catalogue
+  namespace: actaas
+  annotations:
+    nginx.ingress.kubernetes.io/auth-url: "http://oauth2-proxy.actaas.svc.cluster.local:4180/oauth2/auth?allowed_groups=apps-actaas"
+    nginx.ingress.kubernetes.io/auth-signin: "https://actaas.127.0.0.1.nip.io:8443/oauth2/start?rd=$scheme://$http_host$escaped_request_uri"
+    nginx.ingress.kubernetes.io/auth-response-headers: "Authorization,X-Auth-Request-Preferred-Username,X-Auth-Request-Groups"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "1200"
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [actaas.127.0.0.1.nip.io]
+      secretName: actaas-auth-tls
+  rules:
+    - host: actaas.127.0.0.1.nip.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: catalogue, port: {number: 8080}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: actaas-oauth2
+  namespace: actaas
+  annotations:
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [actaas.127.0.0.1.nip.io]
+      secretName: actaas-auth-tls
+  rules:
+    - host: actaas.127.0.0.1.nip.io
+      http:
+        paths:
+          - path: /oauth2
+            pathType: Prefix
+            backend:
+              service: {name: oauth2-proxy, port: {number: 4180}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: actaas-keycloak
+  namespace: default
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffer-size: "16k"
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [actaas.127.0.0.1.nip.io]
+      secretName: actaas-auth-tls
+  rules:
+    - host: actaas.127.0.0.1.nip.io
+      http:
+        paths:
+          - path: /realms
+            pathType: Prefix
+            backend:
+              service: {name: keycloak-service, port: {number: 8080}}
+          - path: /resources
+            pathType: Prefix
+            backend:
+              service: {name: keycloak-service, port: {number: 8080}}
+          - path: /admin
+            pathType: Prefix
+            backend:
+              service: {name: keycloak-service, port: {number: 8080}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: actaas-jenkins
+  namespace: default
+  annotations:
+    nginx.ingress.kubernetes.io/auth-url: "http://oauth2-proxy.actaas.svc.cluster.local:4180/oauth2/auth?allowed_groups=apps-jenkins"
+    nginx.ingress.kubernetes.io/auth-signin: "https://actaas.127.0.0.1.nip.io:8443/oauth2/start?rd=$scheme://$http_host$escaped_request_uri"
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [jenkins.actaas.127.0.0.1.nip.io]
+      secretName: actaas-auth-tls
+  rules:
+    - host: jenkins.actaas.127.0.0.1.nip.io
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: jenkins-service, port: {number: 8080}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: actaas-guacamole
+  namespace: default
+  annotations:
+    nginx.ingress.kubernetes.io/auth-url: "http://oauth2-proxy.actaas.svc.cluster.local:4180/oauth2/auth?allowed_groups=apps-actaas"
+    nginx.ingress.kubernetes.io/auth-signin: "https://actaas.127.0.0.1.nip.io:8443/oauth2/start?rd=$scheme://$http_host$escaped_request_uri"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [actaas.127.0.0.1.nip.io]
+      secretName: actaas-auth-tls
+  rules:
+    - host: actaas.127.0.0.1.nip.io
+      http:
+        paths:
+          - path: /guacamole
+            pathType: Prefix
+            backend:
+              service: {name: guacamole-service, port: {number: 8080}}

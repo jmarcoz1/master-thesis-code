@@ -1,0 +1,19 @@
+# Replace Minikube nip.io values when deploying the real catalogue.
+# Keep SESSION_COOKIE_SECURE as in app.py; that requires HTTPS before a browser
+# session will work. Do not flip the flag to paper over HTTP.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: catalogue-upv-env
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+data:
+  # Temporary HTTP issuer until internal CA + Traefik TLS exist. JWKS over HTTP
+  # does not use actaas-auth-ca. After TLS: https://158.42.104.51/realms/actaas
+  KEYCLOAK_ISSUER: "http://158.42.104.51:31001/realms/actaas"
+  KEYCLOAK_CLIENT_ID: "actaas-web"
+  # Must match the browser Origin after HTTPS: https://158.42.104.51
+  CATALOGUE_ORIGIN: "http://158.42.104.51"
+  USER_NAMESPACES: '{"alumno1":"student-alumno1"}'
+  ACTAAS_NAMESPACE: "actaas"
+  GUACAMOLE_API: "http://guacamole-service.default.svc.cluster.local:8080/guacamole/api"

@@ -1,0 +1,5 @@
+ideName: geany
+image: {repository: actaas.local/geany, tag: "upv-20261123@sha256:4518d3c99b1048eb996d4194fa13f6f145e5f1d4290aedacf3a5f19540fbfb49", pullPolicy: IfNotPresent}
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {cpu: "1", memory: 1024Mi}

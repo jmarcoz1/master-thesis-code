@@ -1,0 +1,5 @@
+ideName: eclipse
+image: {repository: actaas.local/eclipse, tag: "upv-20261123@sha256:b937226b15f0b9b9cc1bc191425ba38dc94237dbad52dba0342c9d5f65ec69f2", pullPolicy: IfNotPresent}
+resources:
+  requests: {cpu: 150m, memory: 512Mi}
+  limits: {cpu: "2", memory: 2048Mi}

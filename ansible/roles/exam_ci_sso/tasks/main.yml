@@ -1,0 +1,81 @@
+---
+# SSO de Keycloak en Gitea (23-11-2026), limitado a los grupos de alumnado y profesorado. La lectura de exam-entrega para el grupo alumno está en el JCasC
+# del rol jenkins_ci (projectMatrix).
+- name: Política de red de Gitea hacia el emisor de Keycloak
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ exam_ci_dir }}/manifests/60-gitea-sso-networkpolicies.yaml"
+    kapply_disruptive: false
+
+- name: Cliente OIDC confidencial gitea en el realm actaas y Secret git/gitea-oidc (idempotente)
+  ansible.builtin.command: bash {{ (exam_ci_dir ~ '/scripts/setup-sso-keycloak-gitea.sh') | quote }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: exam_ci_kc_client
+  changed_when: "'HTTP 201' in exam_ci_kc_client.stdout"
+  when: not ansible_check_mode
+
+- name: Orígenes de autenticación de Gitea (solo lectura)
+  ansible.builtin.command: kubectl -n git exec deploy/gitea -- gitea admin auth list
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: exam_ci_auth_list
+  changed_when: false
+  check_mode: false
+
+- name: Crear el origen OAuth2 de Keycloak en Gitea
+  ansible.builtin.shell: |
+    set -euo pipefail
+    S=$(kubectl -n git get secret gitea-oidc -o jsonpath='{.data.client-secret}' | base64 -d)
+    printf '%s\n' "$S" | kubectl -n git exec -i deploy/gitea -- sh -c 'read -r S; exec gitea admin auth add-oauth \
+      --name {{ gitea_oidc_source_name }} --provider openidConnect --key gitea --secret "$S" \
+      --auto-discover-url {{ gitea_oidc_discovery_url }} --scopes "{{ gitea_oidc_scopes }}"'
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  no_log: true
+  changed_when: true
+  when:
+    - gitea_oidc_source_name not in exam_ci_auth_list.stdout
+    - not ansible_check_mode
+
+# Restricción por grupos (23-11-2026): Keycloak emite gitea_access=acceso solo a alumno, students, profesor y
+# teachers, y el origen keycloak de Gitea exige ese claim. Sin reinicio: Gitea lee el origen en cada callback.
+- name: Restricción del SSO de Gitea por grupos (comprobación)
+  ansible.builtin.command: bash {{ (exam_ci_dir ~ '/scripts/setup-sso-gitea-groups.sh') | quote }} --check
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: exam_ci_sso_groups_check
+  changed_when: "'cambios pendientes: 0' not in exam_ci_sso_groups_check.stdout"
+  check_mode: false
+  when: ansible_check_mode
+
+- name: Restricción del SSO de Gitea por grupos (aplicar, idempotente)
+  ansible.builtin.command: bash {{ (exam_ci_dir ~ '/scripts/setup-sso-gitea-groups.sh') | quote }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: exam_ci_sso_groups
+  changed_when: "'cambios pendientes: 0' not in exam_ci_sso_groups.stdout"
+  when: not ansible_check_mode
+
+# Orígenes LDAP de Gitea con la misma población que el SSO (23-11-2026): ou=alumno (alumno/students) y ou=upvnet
+# (profesor/teachers), como los mappers fijos de grupo de Keycloak; profesor1 pasa del origen OAuth2 al LDAP.
+- name: Orígenes LDAP de Gitea alineados con el SSO (comprobación)
+  ansible.builtin.command: bash {{ (exam_ci_dir ~ '/scripts/setup-gitea-ldap-sources.sh') | quote }} --check
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: exam_ci_ldap_sources_check
+  changed_when: "'cambios pendientes: 0' not in exam_ci_ldap_sources_check.stdout"
+  check_mode: false
+  when: ansible_check_mode
+
+- name: Orígenes LDAP de Gitea alineados con el SSO (aplicar, idempotente)
+  ansible.builtin.command: bash {{ (exam_ci_dir ~ '/scripts/setup-gitea-ldap-sources.sh') | quote }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: exam_ci_ldap_sources
+  changed_when: "'cambios pendientes: 0' not in exam_ci_ldap_sources.stdout"
+  when: not ansible_check_mode

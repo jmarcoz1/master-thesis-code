@@ -1,0 +1,97 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-mysql
+  labels:
+    app.kubernetes.io/part-of: actaas
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: actaas-local
+  volumeName: pv-mysql
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-postgres
+  labels:
+    app.kubernetes.io/part-of: actaas
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: actaas-local
+  volumeName: pv-postgres
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-geany
+  labels:
+    app.kubernetes.io/part-of: actaas
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: actaas-local
+  volumeName: pv-geany
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-jupyter
+  labels:
+    app.kubernetes.io/part-of: actaas
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: actaas-local
+  volumeName: pv-jupyter
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-spyder
+  labels:
+    app.kubernetes.io/part-of: actaas
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: actaas-local
+  volumeName: pv-spyder
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-jenkins
+  labels:
+    app.kubernetes.io/part-of: actaas
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: actaas-local
+  volumeName: pv-jenkins
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-keycloak
+  labels:
+    app.kubernetes.io/part-of: actaas
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: actaas-local
+  volumeName: pv-keycloak
+  resources:
+    requests:
+      storage: 1Gi

@@ -1,0 +1,42 @@
+---
+- name: Secret del cliente kubernetes-dashboard y de la cookie (una sola vez, sin mostrarlo)
+  ansible.builtin.shell: |
+    set -eu
+    if kubectl -n kubernetes-dashboard get secret oauth2-proxy-dashboard >/dev/null 2>&1; then echo existe; exit 0; fi
+    kubectl -n kubernetes-dashboard create secret generic oauth2-proxy-dashboard \
+      --from-literal=client-secret="$(openssl rand -hex 24)" --from-literal=cookie-secret="$(openssl rand -hex 16)" >/dev/null
+    echo creado
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_oidc_secret
+  changed_when: actaas_oidc_secret.stdout == 'creado'
+  when: not ansible_check_mode
+
+- name: Directorio temporal
+  ansible.builtin.tempfile:
+    state: directory
+  register: actaas_oidc_tmp
+  check_mode: false
+  changed_when: false
+
+- name: Generar RBAC OIDC y Dashboard con SSO
+  ansible.builtin.template:
+    src: oidc-rbac-dashboard.yaml.j2
+    dest: "{{ actaas_oidc_tmp.path }}/oidc-rbac-dashboard.yaml"
+    mode: "0600"
+  check_mode: false
+  changed_when: false
+
+- name: RBAC OIDC y Dashboard con SSO
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_oidc_tmp.path }}/oidc-rbac-dashboard.yaml"
+
+- name: Borrar el directorio temporal
+  ansible.builtin.file:
+    path: "{{ actaas_oidc_tmp.path }}"
+    state: absent
+  check_mode: false
+  changed_when: false

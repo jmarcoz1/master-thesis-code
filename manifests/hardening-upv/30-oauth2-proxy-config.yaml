@@ -1,0 +1,40 @@
+# Configuracion de oauth2-proxy tras el endurecimiento (17 Nov 2026). Solo cambia
+# whitelist_domains respecto a https-upv/30-oauth2-proxy.yaml:
+#   158.42.104.51:31443  destino rd del logout de Keycloak (H2);
+#   158.42.104.51:31446  vuelta a Prometheus tras el login (auth_request del edge).
+# El Deployment y el Service siguen siendo los de https-upv/30-oauth2-proxy.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: oauth2-proxy-config
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: auth-proxy}
+data:
+  oauth2-proxy.cfg: |
+    provider = "keycloak-oidc"
+    http_address = "0.0.0.0:4180"
+    oidc_issuer_url = "https://158.42.104.51:31443/realms/actaas"
+    client_id = "actaas-web"
+    redirect_url = "https://158.42.104.51:32443/oauth2/callback"
+    scope = "openid profile email"
+    code_challenge_method = "S256"
+    provider_ca_files = ["/ca/ca.crt"]
+    email_domains = ["actaas.local"]
+    allowed_groups = ["apps-actaas"]
+    cookie_name = "__Secure-actaas"
+    cookie_secure = true
+    cookie_httponly = true
+    cookie_samesite = "lax"
+    cookie_expire = "1h"
+    cookie_refresh = "5m"
+    session_store_type = "cookie"
+    upstreams = ["http://catalogue.actaas.svc.cluster.local:8080/"]
+    reverse_proxy = true
+    # El catalogo valida el ID token (aud actaas-web, iss, firma, grupo apps-actaas).
+    pass_authorization_header = true
+    pass_access_token = false
+    pass_user_headers = false
+    skip_provider_button = true
+    whitelist_domains = ["158.42.104.51:32443", "158.42.104.51:31443", "158.42.104.51:31446"]
+    request_logging = false
+    silence_ping_logging = true

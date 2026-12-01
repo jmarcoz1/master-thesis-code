@@ -1,0 +1,3 @@
+---
+# Namespaces de estación ya existentes por alumno (USER_NAMESPACES del catálogo). El resto: student-<usuario>.
+actaas_user_namespaces: {"alumno1": "student-alumno1"}

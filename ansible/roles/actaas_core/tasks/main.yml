@@ -1,0 +1,54 @@
+---
+# Servicios base en default: PostgreSQL, MySQL (con initdb privado), Keycloak (emisor HTTPS público), guacd y
+# Guacamole (OIDC HTTPS), Services internos (ClusterIP) y Service de Jenkins. Estado final tras deploy-upv.sh,
+# https-cutover-upv.sh y hardening-upv.sh.
+- name: Ruta de los ficheros del rol
+  ansible.builtin.set_fact:
+    actaas_core_files: "{{ role_path }}/files"
+
+- name: Directorio temporal
+  ansible.builtin.tempfile:
+    state: directory
+  register: actaas_core_tmp
+  check_mode: false
+  changed_when: false
+
+- name: Generar los manifiestos
+  ansible.builtin.template:
+    src: "{{ item }}.yaml.j2"
+    dest: "{{ actaas_core_tmp.path }}/{{ item }}.yaml"
+    mode: "0600"
+  loop: [postgres, mysql, keycloak, guacd, guacamole, jenkins-service]
+  check_mode: false
+  changed_when: false
+
+- name: ConfigMap del realm (importación inicial; sin secretos de cliente)
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_core_files }}/keycloak-realm.json"
+
+- name: Bases de datos, Keycloak, guacd, Guacamole y Service de Jenkins
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_core_tmp.path }}/{{ item }}.yaml"
+    kapply_disruptive: true
+  loop: [postgres, mysql, keycloak, guacd, guacamole, jenkins-service]
+
+- name: Esperar a los servicios base
+  ansible.builtin.command: kubectl -n default rollout status deploy/{{ item }} --timeout=600s
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  loop: [postgres, mysql, keycloak, guacd, guacamole]
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Borrar el directorio temporal
+  ansible.builtin.file:
+    path: "{{ actaas_core_tmp.path }}"
+    state: absent
+  check_mode: false
+  changed_when: false

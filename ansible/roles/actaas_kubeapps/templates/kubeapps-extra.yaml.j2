@@ -1,0 +1,112 @@
+# Generado por Ansible (actaas_kubeapps). Piezas de Kubeapps que no da el chart: espacios de nombres, lectura de
+# repositorios para el grupo OIDC oidc:teachers, repositorio Helm interno con los charts de Victoria López Servera,
+# CA de Keycloak para el authProxy del chart y NetworkPolicies. Desde el 27-11-2026 Kubeapps actúa con el ID token de
+# cada profesor (authProxy del chart, cliente Keycloak "kubeapps" con audiencia kubernetes): sin cuenta de servicio común.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeapps
+  labels: {app.kubernetes.io/part-of: actaas, pod-security.kubernetes.io/enforce: baseline, pod-security.kubernetes.io/enforce-version: latest}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kubeapps-apps   # puestos desplegados por el profesor desde Kubeapps
+  labels: {app.kubernetes.io/part-of: actaas, pod-security.kubernetes.io/enforce: baseline, pod-security.kubernetes.io/enforce-version: latest}
+---
+# Kubeapps lee los AppRepository de su espacio con el token del profesor (edit en kubeapps-apps y view lo da actaas_apiserver_oidc).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: oidc-teachers-repos-read
+  namespace: kubeapps
+  labels: {app.kubernetes.io/part-of: actaas}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: "kubeapps:kubeapps:apprepositories-read"}
+subjects: [{kind: Group, name: "oidc:teachers", apiGroup: rbac.authorization.k8s.io}]
+---
+# Repositorio Helm interno (index.yaml + tgz en el ConfigMap kubeapps-charts, empaquetado por el rol a partir de victoria/charts/).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubeapps-charts
+  namespace: kubeapps
+  labels: {app: kubeapps-charts, app.kubernetes.io/part-of: actaas}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: kubeapps-charts}}
+  template:
+    metadata:
+      labels: {app: kubeapps-charts, app.kubernetes.io/part-of: actaas}
+      annotations: {actaas/charts-sha256: "{{ actaas_kubeapps_charts_sha }}"}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 101, runAsGroup: 101, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: nginx
+          image: "{{ actaas_kubeapps_charts_image }}"
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /index.yaml, port: http}, periodSeconds: 10}
+          resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {cpu: 100m, memory: 32Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: repo, mountPath: /usr/share/nginx/html, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: repo, configMap: {name: kubeapps-charts}}
+        - {name: tmp, emptyDir: {sizeLimit: 16Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubeapps-charts
+  namespace: kubeapps
+  labels: {app.kubernetes.io/part-of: actaas}
+spec:
+  selector: {app: kubeapps-charts}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: actaas-auth-ca
+  namespace: kubeapps
+  labels: {app.kubernetes.io/part-of: actaas}
+data:
+  ca.crt: |
+    {{ lookup('file', actaas_ca_cert) | indent(4) }}
+---
+# NetworkPolicies: en kubeapps solo entra el propio espacio y actaas-edge (al authProxy del frontend, puerto 3000).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: kubeapps, labels: {app.kubernetes.io/part-of: actaas}}
+spec: {podSelector: {}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-same-namespace, namespace: kubeapps, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress: [{from: [{podSelector: {}}]}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: frontend-from-edge, namespace: kubeapps, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/component: frontend}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: actaas}}, podSelector: {matchLabels: {app: actaas-edge}}}]
+      ports: [{port: 3000, protocol: TCP}]
+---
+# Puestos de kubeapps-apps: solo RDP desde guacd, como los espacios student-*.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: rdp-from-guacd, namespace: kubeapps-apps, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: default}}, podSelector: {matchLabels: {app: guacd}}}]
+      ports: [{port: 3389, protocol: TCP}]

@@ -1,0 +1,150 @@
+#!/bin/bash
+# Corrector de C de ACTaaS. Mismo contrato que ci/grade.py (Python):
+#   run-tests --exam E --student S --student-dir D --template-dir T --out O [--build N] [--timeout SEG] [--pushgateway URL]
+#             [--expected-tests-sha256 SHA256]
+# Escribe O/junit.xml (un testcase por ejercicio) y O/result.json (veredicto), publica las mismas métricas en el
+# Pushgateway y sale con 0 si el alumno aprueba (todas las pruebas superadas) y 1 si suspende.
+# Por cada ejercicio N de la plantilla (clave "exercises" de exam.yaml): compila src/exerciseN.c del alumno con
+# gcc -Wall -Wno-main -lm y ejecuta la prueba original de grycap/ACTaaS (run_test_exerciseN.sh), que usa ./exerciseN_bin.
+# Un error de compilación cuenta como <error> del ejercicio; un fallo de la prueba o el tiempo agotado, como <failure>.
+# Integridad de las pruebas: con --expected-tests-sha256 (huella de tests/ en el commit exacto de la plantilla del
+# profesor en Gitea, que contiene la copia de P1/Face/unittests de grycap/ACTaaS fijada en 89ae643f), se calcula la
+# huella de la carpeta de pruebas que se va a ejecutar (UT, la de la imagen) antes de compilar y otra vez al terminar.
+# Si no coincide, no se publican métricas, se escribe tests-integrity.json y se sale con 3. Misma huella que
+# verify-tests-hash.sh: sha256 de las líneas "<sha256>  ./<ruta>" ordenadas por ruta con LC_ALL=C.
+set -uo pipefail
+UT=${ACTAAS_C_TESTS_DIR:-/var/tmp/education/ACTaaS/practices/P1/Face/unittests}   # la variable solo para pruebas locales
+EXAM= STUDENT= SDIR= TDIR= OUT= BUILD=0 TMO=10 PGW=${PUSHGATEWAY_URL:-} EXPECT=
+while (($#)); do case $1 in
+  --exam) EXAM=$2;; --student) STUDENT=$2;; --student-dir) SDIR=$2;; --template-dir) TDIR=$2;; --out) OUT=$2;;
+  --build) BUILD=$2;; --timeout) TMO=$2;; --pushgateway) PGW=$2;; --expected-tests-sha256) EXPECT=$2;; *) echo "argumento desconocido: $1" >&2; exit 2;;
+esac; shift 2; done
+[[ $EXAM && $STUDENT && $SDIR && $TDIR && $OUT ]] || { echo "faltan argumentos obligatorios" >&2; exit 2; }
+START=$(date +%s.%N)
+mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd); JUNIT=$OUT/junit.xml
+yval() { [[ -f $1 ]] && sed -n "s/^$2:[[:space:]]*//p" "$1" | head -1 | sed 's/[[:space:]]*#.*//; s/^["'\'']//; s/["'\'']$//'; }
+xml() { tr -d '\000-\010\013\014\016-\037' | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g'; }
+json() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr '\n\t' '  '; }
+# Huella de árbol de una carpeta: imprime "sha256 md5 n" o falla (2) si hay entradas no regulares.
+tree_digest() {
+  local d=$1 odd
+  [[ -d $d ]] || { echo "ausente ausente 0"; return 0; }
+  odd=$(cd "$d" && find . -mindepth 1 ! -type f ! -type d -print -quit); [[ -z $odd ]] || { echo "entrada no regular: $odd" >&2; return 2; }
+  (cd "$d" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum) > "$OUT/.tests.sha256"
+  (cd "$d" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r md5sum) > "$OUT/.tests.md5"
+  echo "$(sha256sum < "$OUT/.tests.sha256" | cut -d' ' -f1) $(md5sum < "$OUT/.tests.md5" | cut -d' ' -f1) $(wc -l < "$OUT/.tests.sha256")"
+}
+integrity_json() {  # $1 resultado, $2 detalle, $3 sha256 después
+  { printf '{\n  "folder": "%s",\n  "expected_tree_sha256": "%s",\n  "executed_tree_sha256": "%s",\n' "$UT" "$EXPECT" "${T_SHA:-}"
+    printf '  "executed_tree_md5": "%s",\n  "executed_tree_sha256_after": "%s",\n  "files": %s,\n  "result": "%s",\n  "detail": "%s",\n  "manifest": {' \
+      "${T_MD5:-}" "${3:-}" "${T_N:-0}" "$1" "$(json "${2:-}")"
+    [[ -s $OUT/.tests.sha256 ]] && awk 'BEGIN{s=""} {printf "%s\n    \"%s\": \"%s\"", s, $2, $1; s=","}' "$OUT/.tests.sha256"
+    printf '\n  }\n}\n'; } > "$OUT/tests-integrity.json"
+}
+integrity_stop() {  # $1 resultado, $2 detalle, $3 sha256 después
+  integrity_json "$1" "$2" "${3:-}"
+  echo "INTEGRIDAD DE LAS PRUEBAS $STUDENT: $1: $2"
+  printf '<?xml version="1.0" encoding="utf-8"?>\n<testsuites><testsuite name="estructura" tests="1" failures="1" errors="0" skipped="0"><testcase classname="estructura" name="integridad_de_las_pruebas"><failure message="%s">%s</failure></testcase></testsuite></testsuites>\n' \
+    "$(xml <<<"$1: $2")" "$(xml <<<"$1: $2")" > "$JUNIT"
+  printf '{\n  "total": 0,\n  "passed": 0,\n  "failed": 0,\n  "structure_ok": 0,\n  "score": 0.0,\n  "pass": 0,\n  "exam": "%s",\n  "student": "%s",\n  "build": "%s",\n  "errors": ["integridad de las pruebas: %s"],\n  "tests_integrity": "%s"\n}\n' \
+    "$(json "$EXAM")" "$(json "$STUDENT")" "$(json "$BUILD")" "$1" "$1" > "$OUT/result.json"
+  echo "RESULTADO $STUDENT: SIN NOTA (integridad de las pruebas); no se publican métricas"
+  exit 3
+}
+[[ -z $EXPECT || $EXPECT =~ ^[0-9a-f]{64}$ ]] || { echo "--expected-tests-sha256 debe ser un sha256" >&2; exit 2; }
+
+EXERCISES=$(yval "$TDIR/exam.yaml" exercises | tr ',[]' '   ')
+ERRORS=()
+[[ $(yval "$TDIR/exam.yaml" language) == c ]] || ERRORS+=("la plantilla no declara language: c")
+[[ -n ${EXERCISES// } ]] || ERRORS+=("la plantilla no declara exercises")
+if [[ ! -d $SDIR ]]; then ERRORS+=("repositorio no encontrado o no clonable")
+else
+  [[ -f $SDIR/exam.yaml ]] || ERRORS+=("falta exam.yaml")
+  if [[ -f $SDIR/exam.yaml ]]; then
+    e=$(yval "$SDIR/exam.yaml" exam); [[ $e == "$EXAM" ]] || ERRORS+=("exam.yaml: exam='$e', se esperaba '$EXAM'")
+    [[ $(yval "$SDIR/exam.yaml" language) == c ]] || ERRORS+=("exam.yaml: language debe ser c")
+    s=$(yval "$SDIR/exam.yaml" student); [[ $s == "$STUDENT" ]] || echo "AVISO: exam.yaml student='$s' no coincide con '$STUDENT'" >&2
+  fi
+  for n in $EXERCISES; do [[ -f $SDIR/src/exercise$n.c ]] || ERRORS+=("falta src/exercise$n.c"); done
+fi
+
+CASES=; TOTAL=0; PASSED=0; FAILED=0; NERR=0; NFAIL=0; INTEGRITY=SIN_EJECUCION
+if ((${#ERRORS[@]})); then
+  msg=$(IFS=';'; echo "${ERRORS[*]}" | sed 's/;/; /g'); echo "ESTRUCTURA INCORRECTA: $msg"
+  CASES="<testcase classname=\"estructura\" name=\"estructura_del_proyecto\"><failure message=\"$(xml <<<"$msg")\">$(xml <<<"$msg")</failure></testcase>"
+  TOTAL=$(wc -w <<<"$EXERCISES"); ((TOTAL)) || TOTAL=1; FAILED=$TOTAL; NFAIL=1; SOK=0; SUITE=estructura; TESTS=1
+else
+  SOK=1; SUITE=$STUDENT
+  D=$(tree_digest "$UT") || integrity_stop NO_ADMITIDA "entrada no regular en $UT"
+  read -r T_SHA T_MD5 T_N <<<"$D"
+  [[ $T_SHA == ausente ]] && integrity_stop AUSENTE "no existe la carpeta de pruebas $UT"
+  echo "Pruebas ejecutadas ($UT): $T_N archivos, sha256 de árbol $T_SHA (md5 $T_MD5)"
+  [[ -n $EXPECT && $T_SHA != "$EXPECT" ]] && \
+    integrity_stop NO_COINCIDE "se esperaba $EXPECT (plantilla) y se iba a ejecutar $T_SHA"
+  for n in $EXERCISES; do
+    TOTAL=$((TOTAL + 1)); W=$OUT/grading/exercise$n; rm -rf "$W"; mkdir -p "$W"; cp "$SDIR/src/exercise$n.c" "$W/"
+    t0=$(date +%s.%N)
+    if ! (cd "$W" && gcc -Wall -Wno-main -o "exercise${n}_bin" "exercise$n.c" -lm) >"$W/gcc.log" 2>&1; then
+      res=error; detail=$(head -c 4000 "$W/gcc.log")
+    else
+      (cd "$W" && timeout "$TMO" sh "$UT/run_test_exercise$n.sh") >"$W/test.log" 2>&1; rc=$?
+      if ((rc == 0)); then res=ok; elif ((rc == 124)); then res=fail; echo "tiempo agotado (${TMO} s)" >>"$W/test.log"; else res=fail; fi
+      detail=$(head -c 4000 "$W/test.log")
+    fi
+    dt=$(printf '%.3f' "$(echo "$(date +%s.%N) - $t0" | bc)")
+    warn=$( [[ $res != error && -s $W/gcc.log ]] && head -c 2000 "$W/gcc.log" | xml )
+    case $res in
+      ok) PASSED=$((PASSED + 1)); body=; echo "exercise$n: OK";;
+      fail) FAILED=$((FAILED + 1)); NFAIL=$((NFAIL + 1)); echo "exercise$n: FALLO"
+            body="<failure message=\"la prueba oficial no se supera\">$(xml <<<"$detail")</failure>";;
+      error) FAILED=$((FAILED + 1)); NERR=$((NERR + 1)); echo "exercise$n: ERROR DE COMPILACIÓN"
+             body="<error type=\"compilacion\" message=\"error de compilación\">$(xml <<<"$detail")</error>";;
+    esac
+    [[ -n $warn ]] && body="$body<system-err>$warn</system-err>"
+    CASES+="<testcase classname=\"$EXAM\" name=\"exercise$n\" time=\"$dt\">$body</testcase>"
+  done
+  TESTS=$TOTAL
+  D2=$(tree_digest "$UT") || integrity_stop MODIFICADA_DURANTE_LA_EJECUCION "entrada no regular en $UT"
+  read -r A_SHA _ _ <<<"$D2"
+  [[ $A_SHA == "$T_SHA" ]] || integrity_stop MODIFICADA_DURANTE_LA_EJECUCION "antes $T_SHA, después $A_SHA" "$A_SHA"
+  if [[ -n $EXPECT ]]; then INTEGRITY=COINCIDE; else INTEGRITY=SIN_REFERENCIA; fi
+  integrity_json "$INTEGRITY" "" "$A_SHA"
+fi
+printf '<?xml version="1.0" encoding="utf-8"?>\n<testsuites><testsuite name="%s" tests="%d" failures="%d" errors="%d" skipped="0">%s</testsuite></testsuites>\n' \
+  "$SUITE" "$TESTS" "$NFAIL" "$NERR" "$CASES" > "$JUNIT"
+
+SCORE=$( ((TOTAL)) && printf '%.4f' "$(echo "scale=6; $PASSED / $TOTAL" | bc)" || echo 0.0)
+PASS=$( ((SOK && TOTAL && PASSED == TOTAL)) && echo 1 || echo 0)
+DUR=$(printf '%.3f' "$(echo "$(date +%s.%N) - $START" | bc)")
+ERRJSON=$(for e in "${ERRORS[@]}"; do printf '"%s",' "$(json "$e")"; done); ERRJSON="[${ERRJSON%,}]"
+cat > "$OUT/result.json" <<J
+{
+  "total": $TOTAL,
+  "passed": $PASSED,
+  "failed": $FAILED,
+  "structure_ok": $SOK,
+  "score": $SCORE,
+  "pass": $PASS,
+  "duration": $DUR,
+  "exam": "$(json "$EXAM")",
+  "student": "$(json "$STUDENT")",
+  "build": "$(json "$BUILD")",
+  "errors": $ERRJSON,
+  "tests_integrity": "$INTEGRITY"
+}
+J
+VERDICT=$( ((PASS)) && echo APROBADO || echo SUSPENSO )
+echo "RESULTADO $STUDENT: $VERDICT  $PASSED/$TOTAL  nota=$(printf '%.2f' "$(echo "$SCORE * 10" | bc)")"
+if [[ -n $PGW ]]; then
+  m() { printf '# HELP %s %s\n# TYPE %s gauge\n%s %s\n' "$1" "$2" "$1" "$1" "$3"; }
+  { m actaas_exam_tests_total "Pruebas oficiales ejecutadas" "$TOTAL"; m actaas_exam_tests_passed "Pruebas superadas" "$PASSED"
+    m actaas_exam_tests_failed "Pruebas falladas o con error" "$FAILED"; m actaas_exam_score "Nota normalizada (0-1)" "$SCORE"
+    m actaas_exam_pass "1 si aprueba (todas las pruebas superadas), 0 si suspende" "$PASS"
+    m actaas_exam_structure_ok "1 si la estructura del proyecto es correcta" "$SOK"
+    m actaas_exam_duration_seconds "Duración de la corrección" "$(printf '%.3f' "$DUR")"
+    m actaas_exam_last_build "Número de build de Jenkins de la última corrección" "$BUILD"
+    m actaas_exam_last_run_timestamp_seconds "Momento de la última corrección" "$(date +%s)"; } \
+  | curl -sS -o /dev/null -w 'Métricas publicadas en el Pushgateway (%{http_code})\n' -X PUT --data-binary @- \
+      -H 'Content-Type: text/plain' "${PGW%/}/metrics/job/actaas_exam/exam/$EXAM/student/$STUDENT" || echo "AVISO: Pushgateway no disponible" >&2
+fi
+((PASS)) && exit 0 || exit 1

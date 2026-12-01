@@ -1,0 +1,22 @@
+userName: ""
+ideName: vscode
+image:
+  repository: actaas-vscode
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+credentialsSecret: workstation-credentials
+service:
+  type: ClusterIP
+  port: 3389
+storage:
+  # Empty selects home-<userName>. PVCs are managed outside Helm.
+  userPvc: ""
+  sharedPvc: shared-home
+  userMountPath: /root
+  sharedMountPath: /shared_home
+  # true salvo para los usuarios de SHARED_WRITERS (el catálogo lo fija en cada despliegue).
+  sharedReadOnly: true
+resources:
+  requests: {cpu: 100m, memory: 384Mi}
+  limits: {cpu: "2", memory: 1536Mi}
+replicas: 1

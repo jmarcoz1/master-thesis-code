@@ -1,0 +1,77 @@
+# ACTaaS: identidad OIDC (Keycloak, reino actaas) ante la API. Ver manifests/auth/oidc-upv.
+apiVersion: apiserver.config.k8s.io/v1
+kind: AuthenticationConfiguration
+jwt:
+- issuer:
+    url: https://158.42.104.51:31443/realms/actaas
+    audiences:
+    - kubernetes
+    - kubernetes-dashboard
+    audienceMatchPolicy: MatchAny
+    certificateAuthority: '-----BEGIN CERTIFICATE-----
+
+      MIIEzzCCAzegAwIBAgIUc/m2N3uDn6zWovqMJcMKe+9eYeEwDQYJKoZIhvcNAQEL
+
+      BQAwPzEXMBUGA1UECgwOQUNUYWFTIFVQViBURk0xJDAiBgNVBAMMG0FDVGFhUyBV
+
+      UFYgSW50ZXJuYWwgUm9vdCBDQTAeFw0yNjExMDkyMTI3MDhaFw0yODExMDgyMTI3
+
+      MDhaMD8xFzAVBgNVBAoMDkFDVGFhUyBVUFYgVEZNMSQwIgYDVQQDDBtBQ1RhYVMg
+
+      VVBWIEludGVybmFsIFJvb3QgQ0EwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGK
+
+      AoIBgQCqriCZ74wTU/WkpfL3B2ixmSpjoeceMkIYhSB07vum/+rwAj+d+nSFPZAI
+
+      omf+fN6kCN5l2WxQ8n+aRXcB/QPFsQkVdHNMzgFGOD+yNmXxXCgTpiK0/vF56uyn
+
+      Ru98cMplDLOrKwBuQ8fvvg5u977lD3FXnnxjMmvQMS+kj6qqgAUSxOZjYLTnYlFy
+
+      w238IZLcaRSFgTJ4gx9b9HGaaMfxKwpGKffW7Pwoa6YCcNou7EjLvS6WLwOEvrTO
+
+      aXe34szu2gMfCYXCK7TFobAjMp95qAZdJd4kJOoflB5Xf9Fcl49yAiAH9+ADSmBu
+
+      LLT8/kzgprtBFKjrEhFcC53htuNcKtZCC9UOiKZT3FEo+EjPh5fVcNbkPLpv72Em
+
+      VnpPGnM8PekU8NFss+q8MILmbpITc9K1wkUJqwNTia88LP9VC83yZj6gSbzhU6LT
+
+      lYp3SwrghwKyKfct5anhsilHV2AFiPjS9hb0Ew9vEisyBKSypawuMhVLWNTsAoDb
+
+      40gVzUsCAwEAAaOBwjCBvzASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQE
+
+      AwIBBjAdBgNVHQ4EFgQUJqf02bT/uaup3+/jMvO24Gx/9vgwHwYDVR0jBBgwFoAU
+
+      Jqf02bT/uaup3+/jMvO24Gx/9vgwWQYDVR0eAQH/BE8wTaBLMAqHCJ4qaDP/////
+
+      MAqHCAoKAQD///8AMAqHCH8AAAH/////MBiCFmt1YmVzZXJ2ZXIubG9jYWxkb21h
+
+      aW4wC4IJbG9jYWxob3N0MA0GCSqGSIb3DQEBCwUAA4IBgQAonPAekKdb+MFXdlVY
+
+      eSUw1RRHt/Di1iadK0/zjaDxFq5I5/+oKjw/b3njCVp/yqKHlMs8VLutodLQ1Ea2
+
+      mEpVuh4G4HudoEpXxEoaTCCfZRjdKAlUaONplLy0nliQ9Qj9zXU+Aokw9iudRrSV
+
+      8YYxB5Ye85RiD8fv6Popk6dgIo9LsCxpDUJwRBHHbwZfsP5LzfARYIuoL960ELDg
+
+      hCa3Ud7Ayk6FHfR5qORUmSCa+157qFHgaH9qThAUGXbT4uqIDOZgvZZAG9OXQO7u
+
+      2KKrNq+UxHq0aK/DDeAe178eLLdnAbFNSuceW3on8dgRJY9ZV5I3r4rp/H9l9a8s
+
+      qmaavgTVNWh2sN62OMkPVU3W2d7viQI8U7EXzE8Tg6TEui+3kbqYLT9bkda3pqY5
+
+      Cog/QmaRAnb17fCCCNZ7ybttP5CLLB5uQQPfFwBYKbyIjwnDwLGqw/GdHHREhCGB
+
+      CGjOrEd1ckQx+tdUUOHvB5/2lFCebVistAuVwR8yjqDClbc=
+
+      -----END CERTIFICATE-----
+
+      '
+  claimValidationRules:
+  - expression: '!has(claims.email_verified) || claims.email_verified == true'
+    message: email_verified must be true when present
+  claimMappings:
+    username:
+      claim: preferred_username
+      prefix: 'oidc:'
+    groups:
+      claim: groups
+      prefix: 'oidc:'

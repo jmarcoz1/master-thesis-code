@@ -1,0 +1,75 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jenkins
+  labels:
+    app: jenkins
+    app.kubernetes.io/part-of: actaas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jenkins
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: jenkins
+        app.kubernetes.io/part-of: actaas
+    spec:
+      securityContext:
+        fsGroup: 1000
+      initContainers:
+        - name: chown-home
+          image: busybox:1.36
+          command: ["sh", "-c", "chown -R 1000:1000 /var/jenkins_home; rm -f /var/jenkins_home/init.groovy.d/01-users.groovy"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/jenkins_home
+        - name: plugins
+          image: jenkins/jenkins:lts-jdk17
+          command: ["sh", "-c", "if [ ! -e /var/jenkins_home/plugins/oic-auth.jpi ]; then jenkins-plugin-cli --plugin-download-directory /var/jenkins_home/plugins --plugins matrix-auth configuration-as-code oic-auth; fi"]
+          volumeMounts:
+            - name: data
+              mountPath: /var/jenkins_home
+      containers:
+        - name: jenkins
+          image: jenkins/jenkins:lts-jdk17
+          env:
+            - name: JAVA_OPTS
+              value: "-Djenkins.install.runSetupWizard=false -Xmx512m"
+            - name: CASC_JENKINS_CONFIG
+              value: /var/jenkins_casc/jenkins.yaml
+          ports:
+            - containerPort: 8080
+              name: http
+          volumeMounts:
+            - name: data
+              mountPath: /var/jenkins_home
+            - name: init-groovy
+              mountPath: /usr/share/jenkins/ref/init.groovy.d
+            - name: casc
+              mountPath: /var/jenkins_casc
+          resources:
+            requests:
+              memory: 512Mi
+              cpu: 100m
+            limits:
+              memory: 1024Mi
+          readinessProbe:
+            httpGet:
+              path: /login
+              port: 8080
+            initialDelaySeconds: 40
+            periodSeconds: 15
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+             claimName: pvc-jenkins-nfs
+        - name: init-groovy
+          configMap:
+            name: jenkins-init
+        - name: casc
+          configMap:
+            name: jenkins-casc

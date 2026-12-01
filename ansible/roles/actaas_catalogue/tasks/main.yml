@@ -1,0 +1,102 @@
+---
+# Va antes de actaas_edge: nginx resuelve oauth2-proxy al arrancar.
+# Catálogo de estaciones: RBAC, política de admisión multiinquilino, ConfigMap, Deployment, Service y oauth2-proxy.
+# El Deployment usa GITEA_TOKEN del Secret actaas/catalogue-gitea, que crea exam_ci_catalogue: en un clúster vacío el
+# pod del catálogo espera a ese rol (no se espera aquí).
+- name: Directorio temporal
+  ansible.builtin.tempfile:
+    state: directory
+  register: actaas_cat_tmp
+  check_mode: false
+  changed_when: false
+
+- name: PV de actaas/shared-home (ubicación NFS aprobada; solo lectura)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PV=$(kubectl -n actaas get pvc shared-home -o jsonpath={.spec.volumeName})
+    kubectl get pv "$PV" -o json
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_cat_shared
+  changed_when: false
+  check_mode: false
+
+- name: Ubicación NFS
+  ansible.builtin.set_fact:
+    actaas_shared_pv: "{{ (actaas_cat_shared.stdout | from_json).spec }}"
+
+- name: Exigir un volumen compartido NFS (el catálogo no admite otro tipo)
+  ansible.builtin.assert:
+    that: >-
+      (actaas_shared_pv.csi is defined and actaas_shared_pv.csi.driver == 'nfs.csi.k8s.io')
+      or actaas_shared_pv.nfs is defined
+    fail_msg: "actaas/shared-home no está en NFS"
+
+- name: Generar los manifiestos
+  ansible.builtin.template:
+    src: "{{ item }}.yaml.j2"
+    dest: "{{ actaas_cat_tmp.path }}/{{ item }}.yaml"
+    mode: "0600"
+  loop: [rbac, admission-policy, catalogue, oauth2-proxy]
+  check_mode: false
+  changed_when: false
+
+- name: RBAC y política de admisión
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_cat_tmp.path }}/{{ item }}.yaml"
+  loop: [rbac, admission-policy]
+
+- name: Estado en vivo antes (ConfigMaps que solo se leen al arrancar)
+  ansible.builtin.shell: |
+    kubectl -n actaas get cm catalogue-upv-env -o jsonpath='{.data}' 2>/dev/null; echo
+    kubectl -n actaas get cm oauth2-proxy-config -o jsonpath='{.data}' 2>/dev/null; echo
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_cat_before
+  changed_when: false
+  check_mode: false
+
+- name: Catálogo y oauth2-proxy (reinician el servicio)
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_cat_tmp.path }}/{{ item }}.yaml"
+    kapply_disruptive: true
+  loop: [catalogue, oauth2-proxy]
+
+- name: Estado en vivo después
+  ansible.builtin.shell: |
+    kubectl -n actaas get cm catalogue-upv-env -o jsonpath='{.data}' 2>/dev/null; echo
+    kubectl -n actaas get cm oauth2-proxy-config -o jsonpath='{.data}' 2>/dev/null; echo
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_cat_after
+  changed_when: false
+  check_mode: false
+
+- name: Reiniciar el pod cuyo ConfigMap cambió
+  ansible.builtin.command: kubectl -n actaas rollout restart deploy/{{ item.1 }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  loop: "{{ [0, 1] | zip(['catalogue', 'oauth2-proxy']) | list }}"
+  loop_control:
+    label: "{{ item.1 }}"
+  changed_when: true
+  when:
+    - (actaas_cat_before.stdout_lines[item.0] | default('')) | length > 0
+    - (actaas_cat_before.stdout_lines[item.0] | default('')) != (actaas_cat_after.stdout_lines[item.0] | default(''))
+    - actaas_allow_disruptive | bool
+    - not ansible_check_mode
+
+- name: Borrar el directorio temporal
+  ansible.builtin.file:
+    path: "{{ actaas_cat_tmp.path }}"
+    state: absent
+  check_mode: false
+  changed_when: false

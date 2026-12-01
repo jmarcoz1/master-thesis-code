@@ -1,0 +1,78 @@
+---
+- name: Comprobar kubectl
+  ansible.builtin.command: kubectl version --client=true
+  changed_when: false
+  check_mode: false
+
+- name: Minikube (solo en la plataforma minikube)
+  ansible.builtin.include_tasks: minikube.yml
+  when: actaas_platform == 'minikube'
+
+- name: Comprobar el kubeconfig
+  ansible.builtin.stat:
+    path: "{{ actaas_kubeconfig }}"
+  register: preflight_kubeconfig
+
+- name: Exigir el kubeconfig del clúster
+  ansible.builtin.assert:
+    that: preflight_kubeconfig.stat.exists
+    fail_msg: "No existe {{ actaas_kubeconfig }} (¿VPN y kubeconfig de la UPV, o perfil de Minikube?)"
+
+- name: Comprobar el acceso a la API (solo lectura)
+  ansible.builtin.command: kubectl get --raw /readyz
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: false
+  check_mode: false
+
+- name: Exigir el host público
+  ansible.builtin.assert:
+    that: actaas_public_host | length > 0
+    fail_msg: "actaas_public_host vacío"
+
+- name: Detectar el directorio exam-ci
+  ansible.builtin.set_fact:
+    exam_ci_src_dir: >-
+      {{ exam_ci_dir if exam_ci_dir | length > 0 else
+         lookup('ansible.builtin.first_found',
+                [playbook_dir ~ '/../../exam-ci', actaas_home ~ '/actaas-deploy/exam-ci'], paths=['/'], skip=False) }}
+
+- name: Detectar el directorio jenkins-ci
+  ansible.builtin.set_fact:
+    jenkins_ci_src_dir: >-
+      {{ jenkins_ci_dir if jenkins_ci_dir | length > 0 else
+         lookup('ansible.builtin.first_found',
+                [playbook_dir ~ '/../../manifests/jenkins-ci', actaas_home ~ '/actaas-deploy/jenkins-ci'], paths=['/'], skip=False) }}
+
+- name: Rutas sin renderizar (UPV con sus valores actuales)
+  ansible.builtin.set_fact:
+    exam_ci_dir: "{{ exam_ci_src_dir }}"
+    jenkins_ci_dir: "{{ jenkins_ci_src_dir }}"
+    jenkins_ci_files: "{{ playbook_dir }}/../roles/jenkins_ci/files"
+  when: not actaas_render_sources | bool
+
+- name: Renderizar exam-ci y jenkins-ci para esta plataforma (host público, CA, credenciales y kubeconfig)
+  ansible.builtin.include_tasks: render.yml
+  when: actaas_render_sources | bool
+
+- name: PKI de prueba (solo si actaas_pki_generate)
+  ansible.builtin.include_role:
+    name: actaas_pki
+    tasks_from: generate
+  when: actaas_pki_generate | bool
+
+- name: Comprobar la CA interna (solo se usa el certificado público)
+  ansible.builtin.stat:
+    path: "{{ actaas_ca_cert }}"
+  register: preflight_ca
+
+- name: Exigir la CA interna
+  ansible.builtin.assert:
+    that: preflight_ca.stat.exists or (ansible_check_mode and actaas_pki_generate | bool)
+    fail_msg: "Falta {{ actaas_ca_cert }}"
+
+- name: Resumen
+  ansible.builtin.debug:
+    msg: >-
+      plataforma={{ actaas_platform }} host={{ actaas_public_host }} exam-ci={{ exam_ci_dir }}
+      jenkins-ci={{ jenkins_ci_dir }} disruptivo={{ actaas_allow_disruptive }}

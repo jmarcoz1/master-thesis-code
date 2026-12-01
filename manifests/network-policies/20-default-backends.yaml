@@ -1,0 +1,47 @@
+# Aplicado el 17 Nov 2026 (OK de Jorge). Namespace preexistente default. Ver README.md.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: guacd-from-guacamole, namespace: default, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: guacd}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: guacamole}}}]
+      ports: [{protocol: TCP, port: 4822}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: mysql-from-guacamole, namespace: default, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: mysql}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: guacamole}}}]
+      ports: [{protocol: TCP, port: 3306}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: postgres-from-keycloak, namespace: default, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: postgres}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {app: keycloak}}}]
+      ports: [{protocol: TCP, port: 5432}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: web-apps-from-platform, namespace: default, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector:
+    matchExpressions: [{key: app, operator: In, values: [guacamole, keycloak, jenkins]}]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: actaas}}
+          podSelector: {matchExpressions: [{key: app, operator: In, values: [actaas-edge, catalogue]}]}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+        - podSelector: {matchExpressions: [{key: app, operator: In, values: [guacamole, jenkins]}]}
+        # Sin ipBlock de nodos: los NodePorts HTTP 30000/31000/31001 se cerraron el 17 Nov.
+        # Si se deshace close-http, anadir "- ipBlock: {cidr: 10.10.1.0/24}" (kube-proxy hace SNAT).
+      ports: [{protocol: TCP, port: 8080}]

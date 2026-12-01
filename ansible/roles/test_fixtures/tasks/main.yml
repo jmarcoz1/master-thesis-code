@@ -1,0 +1,51 @@
+---
+# FIXTURE DE PRUEBA, FUERA DEL PRODUCTO (solo Minikube).
+- name: Ruta de los ficheros del rol
+  ansible.builtin.set_fact:
+    test_fixtures_files: "{{ role_path }}/files"
+
+- name: Aprovisionador NFS de prueba (clase nfs) para actaas/shared-home
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ test_fixtures_files }}/nfs-provisioner.yaml"
+
+- name: Esperar al aprovisionador NFS
+  ansible.builtin.command: kubectl -n default rollout status deploy/nfs-provisioner --timeout=300s
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Imagen del OpenLDAP de laboratorio en el nodo (solo lectura)
+  ansible.builtin.command: minikube -p {{ actaas_minikube_profile }} image ls
+  register: test_fixtures_images
+  changed_when: false
+  check_mode: false
+
+- name: Construir y cargar actaas.local/openldap:lab (docker/openldap)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    docker build -q -t actaas.local/openldap:lab {{ (playbook_dir ~ '/../../docker/openldap') | quote }} >/dev/null
+    minikube -p {{ actaas_minikube_profile }} image load actaas.local/openldap:lab
+  args:
+    executable: /bin/bash
+  changed_when: true
+  when:
+    - "'actaas.local/openldap:lab' not in test_fixtures_images.stdout"
+    - not ansible_check_mode
+
+- name: OpenLDAP de laboratorio en actaas
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ test_fixtures_files }}/openldap-lab.yaml"
+
+- name: Esperar al OpenLDAP
+  ansible.builtin.command: kubectl -n actaas rollout status deploy/openldap --timeout=180s
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: false
+  when: not ansible_check_mode

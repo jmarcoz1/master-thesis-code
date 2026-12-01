@@ -1,0 +1,224 @@
+---
+# Kubeapps con los charts de Victoria López Servera (TFM 2024) como repositorio Helm interno. El authProxy del chart
+# (oauth2-proxy, cliente Keycloak kubeapps, grupos profesor/teachers) pasa el ID token de cada profesor, con audiencia
+# kubernetes, y Kubeapps actúa ante la API con su RBAC (oidc:teachers). Requiere actaas_apiserver_oidc. Sin cuenta de
+# servicio común desde el 27-11-2026. Ninguna tarea reinicia servicios salvo la actualización de la release.
+- name: Directorio temporal
+  ansible.builtin.tempfile:
+    state: directory
+  register: actaas_ka_tmp
+  check_mode: false
+  changed_when: false
+
+- name: Empaquetar los charts de Victoria
+  ansible.builtin.shell: |
+    set -euo pipefail
+    dest="{{ actaas_ka_tmp.path }}/repo"
+    mkdir -p "$dest"
+    for c in "{{ actaas_kubeapps_charts_dir }}"/*; do
+      [ -d "$c" ] || continue
+      helm package "$c" -d "$dest"
+    done
+    helm repo index "$dest"
+  args:
+    executable: /bin/bash
+  register: actaas_ka_pkg
+  check_mode: false
+  changed_when: false
+
+- name: Ruta del repositorio empaquetado
+  ansible.builtin.set_fact:
+    actaas_kubeapps_repo_dir: "{{ actaas_ka_tmp.path }}/repo"
+
+- name: Huella del repositorio de charts
+  ansible.builtin.stat:
+    path: "{{ actaas_kubeapps_repo_dir }}/index.yaml"
+    checksum_algorithm: sha256
+  register: actaas_ka_index
+  check_mode: false
+
+- name: Generar las piezas propias (espacios, RBAC de lectura de repositorios, repositorio, CA, NetworkPolicies)
+  ansible.builtin.template:
+    src: kubeapps-extra.yaml.j2
+    dest: "{{ actaas_ka_tmp.path }}/kubeapps-extra.yaml"
+    mode: "0600"
+  vars:
+    actaas_kubeapps_charts_sha: "{{ actaas_ka_index.stat.checksum }}"
+  check_mode: false
+  changed_when: false
+
+- name: Espacios, RBAC, repositorio, CA y NetworkPolicies
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_ka_tmp.path }}/kubeapps-extra.yaml"
+
+- name: PV de actaas/shared-home (ubicación NFS de la carpeta compartida; solo lectura)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PV=$(kubectl -n actaas get pvc shared-home -o jsonpath={.spec.volumeName})
+    kubectl get pv "$PV" -o json
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_ka_shared
+  changed_when: false
+  check_mode: false
+
+- name: Exigir un volumen compartido NFS
+  ansible.builtin.assert:
+    that: >-
+      ((actaas_ka_shared.stdout | from_json).spec.csi is defined
+       and (actaas_ka_shared.stdout | from_json).spec.csi.driver == 'nfs.csi.k8s.io')
+      or (actaas_ka_shared.stdout | from_json).spec.nfs is defined
+    fail_msg: "actaas/shared-home no está en NFS"
+
+- name: Generar el PV alias y el PVC shared-home de kubeapps-apps (/shared_home de los charts, solo lectura)
+  ansible.builtin.template:
+    src: kubeapps-shared.yaml.j2
+    dest: "{{ actaas_ka_tmp.path }}/kubeapps-shared.yaml"
+    mode: "0600"
+  vars:
+    actaas_ka_shared_pv: "{{ (actaas_ka_shared.stdout | from_json).spec }}"
+  check_mode: false
+  changed_when: false
+
+- name: Carpeta compartida en kubeapps-apps
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_ka_tmp.path }}/kubeapps-shared.yaml"
+
+- name: Secretos generados una sola vez (cliente OIDC, cookie, PostgreSQL)
+  ansible.builtin.shell: |
+    set -eu
+    out=""
+    if ! kubectl -n kubeapps get secret kubeapps-oidc >/dev/null 2>&1; then
+      kubectl -n kubeapps create secret generic kubeapps-oidc \
+        --from-literal=client-secret="$(openssl rand -hex 24)" --from-literal=cookie-secret="$(openssl rand -hex 16)" >/dev/null
+      out="$out kubeapps-oidc"
+    fi
+    if ! kubectl -n kubeapps get secret kubeapps-postgresql >/dev/null 2>&1; then
+      kubectl -n kubeapps create secret generic kubeapps-postgresql --from-literal=postgres-password="$(openssl rand -hex 24)" >/dev/null
+      out="$out kubeapps-postgresql"
+    fi
+    echo "creados:$out"
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_ka_secrets
+  changed_when: actaas_ka_secrets.stdout != 'creados:'
+  when: not ansible_check_mode
+
+- name: Secret kubeapps-oauth2 del authProxy (clientID, clientSecret, cookieSecret; valores de kubeapps-oidc)
+  ansible.builtin.shell: |
+    set -eu
+    if kubectl -n kubeapps get secret kubeapps-oauth2 >/dev/null 2>&1; then echo "existe"; exit 0; fi
+    g() { kubectl -n kubeapps get secret kubeapps-oidc -o jsonpath="{.data.$1}" | base64 -d; }
+    kubectl -n kubeapps create secret generic kubeapps-oauth2 --from-literal=clientID=kubeapps \
+      --from-literal=clientSecret="$(g client-secret)" --from-literal=cookieSecret="$(g cookie-secret)" >/dev/null
+    kubectl -n kubeapps label secret kubeapps-oauth2 app.kubernetes.io/part-of=actaas >/dev/null
+    echo "creado"
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_ka_oauth2
+  changed_when: actaas_ka_oauth2.stdout == 'creado'
+  no_log: true
+  when: not ansible_check_mode
+
+- name: ConfigMap del repositorio Helm (index.yaml y paquetes)
+  ansible.builtin.shell: |
+    set -eu
+    kubectl -n kubeapps create configmap kubeapps-charts --from-file={{ actaas_kubeapps_repo_dir | quote }} \
+      --dry-run=client -o yaml > {{ (actaas_ka_tmp.path ~ '/charts-cm.yaml') | quote }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  check_mode: false
+  changed_when: false
+
+- name: Repositorio Helm de los charts de Victoria
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_ka_tmp.path }}/charts-cm.yaml"
+
+- name: Renderizar Kubeapps (chart 18.0.1, imágenes por digest)
+  ansible.builtin.command:
+    argv: [helm, template, kubeapps, "{{ actaas_kubeapps_chart }}", -n, kubeapps, -f, "{{ actaas_kubeapps_values }}"]
+  register: actaas_ka_render
+  check_mode: false
+  changed_when: false
+
+- name: Manifiesto de la release Helm instalada
+  ansible.builtin.command: helm get manifest kubeapps -n kubeapps
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_ka_live
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# Se compara con la release y no con los objetos vivos: el controlador completa el AppRepository y kubectl diff
+# daría siempre diferencias.
+- name: Diferencias de Kubeapps respecto a la release Helm
+  ansible.builtin.debug:
+    msg: "{{ 'release ausente' if actaas_ka_live.rc != 0 else 'el render difiere de la release' }}"
+  when: actaas_ka_live.rc != 0 or (actaas_ka_live.stdout | trim) != (actaas_ka_render.stdout | trim)
+  changed_when: true
+  register: actaas_ka_diff
+
+- name: Instalar o actualizar la release Helm kubeapps
+  ansible.builtin.command:
+    argv: [helm, upgrade, --install, kubeapps, "{{ actaas_kubeapps_chart }}", -n, kubeapps, -f, "{{ actaas_kubeapps_values }}",
+           --wait, --timeout, 10m]
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  when: actaas_ka_diff is not skipped and not ansible_check_mode
+  changed_when: true
+
+- name: Retirar la cuenta de servicio común y el oauth2-proxy externo (diseño anterior al 27-11-2026)
+  ansible.builtin.shell: |
+    set -eu
+    out=""
+    for o in "actaas secret kubeapps-edge-auth" "kubeapps deployment oauth2-proxy-kubeapps" "kubeapps service oauth2-proxy-kubeapps" \
+             "kubeapps configmap oauth2-proxy-kubeapps-config" "kubeapps networkpolicy oauth2-proxy-from-edge" \
+             "kubeapps-apps rolebinding kubeapps-teacher-edit" "kubeapps rolebinding kubeapps-teacher-repos-read" \
+             "kubeapps secret kubeapps-teacher-token" "kubeapps serviceaccount kubeapps-teacher" \
+             "- clusterrolebinding actaas:kubeapps-teacher-namespaces" "- clusterrole actaas:kubeapps-teacher-namespaces"; do
+      set -- $o; ns=$1 kind=$2 name=$3
+      if [ "$ns" = "-" ]; then a=""; else a="-n $ns"; fi
+      if kubectl $a get $kind $name >/dev/null 2>&1; then
+        {{ 'true' if ansible_check_mode else 'kubectl $a delete $kind $name --wait=false >/dev/null' }}; out="$out $kind/$name"
+      fi
+    done
+    echo "retirados:$out"
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_ka_cleanup
+  changed_when: actaas_ka_cleanup.stdout != 'retirados:'
+  check_mode: false
+
+- name: Generar el reconciliador de conexiones de Guacamole
+  ansible.builtin.template:
+    src: kubeapps-guac-sync.yaml.j2
+    dest: "{{ actaas_ka_tmp.path }}/kubeapps-guac-sync.yaml"
+    mode: "0600"
+  check_mode: false
+  changed_when: false
+
+- name: Reconciliador kubeapps-guac-sync (CronJob, RBAC y NetworkPolicies)
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_ka_tmp.path }}/kubeapps-guac-sync.yaml"
+
+- name: Borrar el directorio temporal
+  ansible.builtin.file:
+    path: "{{ actaas_ka_tmp.path }}"
+    state: absent
+  check_mode: false
+  changed_when: false

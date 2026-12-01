@@ -1,0 +1,8 @@
+---
+# Kubeapps con los charts de Victoria López Servera (NodePort 31448 en actaas-edge).
+actaas_kubeapps_enabled: false
+actaas_kubeapps_chart: "{{ playbook_dir }}/../../kubeapps/kubeapps-18.0.1.tgz"
+actaas_kubeapps_values: "{{ playbook_dir }}/../../kubeapps/values-kubeapps.yaml"
+actaas_kubeapps_charts_dir: "{{ playbook_dir }}/../../kubeapps/victoria/charts"
+actaas_kubeapps_charts_image: "docker.io/nginxinc/nginx-unprivileged:1.27-alpine@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0"
+actaas_kubeapps_oauth2_proxy_image: "quay.io/oauth2-proxy/oauth2-proxy:v7.15.0@sha256:d963570b1f7e399bc42caace45433aab09e7ae76de5610fde97ba32029b6150a"

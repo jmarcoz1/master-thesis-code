@@ -1,0 +1,14 @@
+---
+# Solo con actaas_pki_generate (Minikube): CA de prueba desechable en actaas_pki_dir.
+- name: Exigir que la CA de prueba no apunte a la PKI real
+  ansible.builtin.assert:
+    that: (actaas_pki_dir | realpath) != ((actaas_home ~ '/actaas-deploy/pki') | realpath)
+    fail_msg: "actaas_pki_generate apunta a la PKI real; no se genera nada"
+
+- name: CA de prueba y certificado de servidor para {{ actaas_public_host }}
+  ansible.builtin.command: bash {{ (role_path ~ '/files/make-test-ca.sh') | quote }} {{ actaas_public_host | quote }}
+  environment:
+    PKI_DIR: "{{ actaas_pki_dir }}"
+  register: actaas_pki_gen
+  changed_when: "'emitida' in actaas_pki_gen.stdout"
+  check_mode: false

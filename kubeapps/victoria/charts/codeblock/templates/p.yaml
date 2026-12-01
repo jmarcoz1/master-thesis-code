@@ -1,0 +1,59 @@
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,40}[a-z0-9])?$" .Values.podName) }}
+{{- fail "Es obligatorio indicar podName (nombre del alumno: minúsculas, cifras y guiones)." }}
+{{- end }}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ .Values.podName }}-codeblock
+  labels:
+    app: {{ .Values.podName }}-codeblock
+    app.kubernetes.io/part-of: actaas
+    app.kubernetes.io/component: kubeapps-workstation
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    actaas/ide: codeblocks
+spec:
+  automountServiceAccountToken: false
+  containers:
+  - name: {{ .Values.podName }}-codeblock
+    image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+    imagePullPolicy: {{ .Values.image.pullPolicy }}
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities: {drop: [NET_RAW, NET_ADMIN, SYS_ADMIN]}
+    env:
+    - name: WORKSTATION_PASSWORD
+      valueFrom: {secretKeyRef: {name: "{{ .Values.podName }}-codeblock-rdp", key: password}}
+    ports:
+    - containerPort: 3389  # puerto RDP
+      name: rdp
+    startupProbe:
+      exec: {command: ["/usr/local/bin/workstation-health"]}
+      periodSeconds: 5
+      failureThreshold: 36
+    readinessProbe:
+      tcpSocket: {port: rdp}
+      periodSeconds: 5
+    resources:
+      {{- toYaml .Values.resources | nindent 6 }}
+    volumeMounts:
+    - mountPath: /root
+      name: {{ .Values.podName }}-home
+    - mountPath: /dev/shm
+      name: shm
+    {{- if .Values.sharedHome.enabled }}
+    - mountPath: /shared_home
+      name: shared
+      readOnly: true
+    {{- end }}
+  volumes:
+  - name: {{ .Values.podName }}-home
+    persistentVolumeClaim:
+      claimName: pvc-{{ .Values.podName }}-codeblock
+  - name: shm
+    emptyDir: {medium: Memory, sizeLimit: 256Mi}
+  {{- if .Values.sharedHome.enabled }}
+  - name: shared
+    persistentVolumeClaim:
+      claimName: {{ .Values.sharedHome.claimName }}
+      readOnly: true
+  {{- end }}

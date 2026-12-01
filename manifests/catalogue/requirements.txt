@@ -1,0 +1,7 @@
+Flask==3.1.2
+gunicorn==23.0.0
+PyJWT[crypto]==2.10.1
+kubernetes==34.1.0
+PyYAML==6.0.3
+requests==2.32.5
+prometheus-client==0.22.1

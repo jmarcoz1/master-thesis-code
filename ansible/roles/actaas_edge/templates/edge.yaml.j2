@@ -1,0 +1,246 @@
+# Generado por Ansible (actaas_edge). Proxy TLS actaas-edge: estado final de hardening-upv/10-edge-tls-proxy.yaml
+# más la publicación de Gitea de exam-ci (scripts/setup-entrega-edge.sh: 14443 -> NodePort 31447).
+#   31443 Keycloak, 30443 Guacamole, 32443 Catálogo, 31444 Jenkins, 31445 Grafana, 31446 Prometheus, 31447 Gitea, 31448 Kubeapps, 31449 Dashboard
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: actaas-edge-nginx
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: edge-tls}
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+    events { worker_connections 1024; }
+    http {
+      client_body_temp_path /tmp/client_temp;
+      proxy_temp_path /tmp/proxy_temp;
+      fastcgi_temp_path /tmp/fastcgi_temp;
+      uwsgi_temp_path /tmp/uwsgi_temp;
+      scgi_temp_path /tmp/scgi_temp;
+      # Sin query string en el log: evita registrar codigos de autorizacion OIDC.
+      log_format edge '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent $server_port';
+      access_log /dev/stdout edge;
+      server_tokens off;
+      # Redirecciones relativas: sin esto nginx usa su puerto interno (p. ej. /guacamole -> https://IP:9443/guacamole/).
+      absolute_redirect off;
+      client_max_body_size 64m;
+      # Resolucion diferida: el proxy arranca aunque un upstream (p. ej. oauth2-proxy) aun no exista.
+      resolver kube-dns.kube-system.svc.cluster.local valid=30s ipv6=off;
+      map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+      # Puerto publico (NodePort) por puerto interno. Las cabeceras se definen solo aqui:
+      # un proxy_set_header dentro de location anula TODAS las heredadas (Host incluido).
+      # Las cookies de sesión de oauth2-proxy (catálogo, Kubeapps, Dashboard) comparten host y suman más de 8 KB.
+      large_client_header_buffers 4 32k;
+      map $server_port $public_port { 8443 31443; 9443 30443; 10443 32443; 11443 31444; 12443 31445; 13443 31446; 14443 31447; 15443 31448; 16443 31449; }
+      ssl_certificate     /etc/nginx/tls/tls.crt;
+      ssl_certificate_key /etc/nginx/tls/tls.key;
+      ssl_protocols TLSv1.2 TLSv1.3;
+      ssl_prefer_server_ciphers off;
+      ssl_session_cache shared:SSL:1m;
+      proxy_http_version 1.1;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_set_header X-Forwarded-Host $http_host;
+      proxy_set_header X-Forwarded-Port $public_port;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $connection_upgrade;
+      proxy_buffer_size 16k;
+      proxy_buffers 8 16k;
+      proxy_busy_buffers_size 32k;
+
+      server {   # Keycloak (emisor https://{{ actaas_public_host }}:31443/realms/actaas)
+        listen 8443 ssl;
+        set $kc http://keycloak-service.default.svc.cluster.local:8080;
+        location / {
+          proxy_pass $kc;
+        }
+      }
+      server {   # Guacamole (WebSocket del tunel incluido)
+        listen 9443 ssl;
+        set $guac http://guacamole-service.default.svc.cluster.local:8080;
+        location = / { return 302 /guacamole/; }
+        location /guacamole/ {
+          proxy_buffering off;
+          proxy_read_timeout 3600s;
+          proxy_send_timeout 3600s;
+          proxy_pass $guac;
+        }
+      }
+      server {   # Catalogo detras de oauth2-proxy
+        listen 10443 ssl;
+        set $o2p http://oauth2-proxy.actaas.svc.cluster.local:4180;
+        # Salida: sin rd, oauth2-proxy envía al end_session de Keycloak (post_logout_redirect_uri).
+        location = /oauth2/sign_out {
+          if ($arg_rd = "") { return 302 /oauth2/sign_out?rd=https%3A%2F%2F{{ actaas_public_host }}%3A31443%2Frealms%2Factaas%2Fprotocol%2Fopenid-connect%2Flogout%3Fclient_id%3Dactaas-web%26post_logout_redirect_uri%3Dhttps%253A%252F%252F{{ actaas_public_host }}%253A32443%252F; }
+          proxy_pass $o2p;
+        }
+        # H8: las metricas solo se leen dentro del cluster (ServiceMonitor).
+        location = /metrics { return 404; }
+        location / {
+          proxy_pass $o2p;
+        }
+      }
+      server {   # Jenkins (opcional)
+        listen 11443 ssl;
+        set $jk http://jenkins-service.default.svc.cluster.local:8080;
+        location / {
+          proxy_pass $jk;
+        }
+      }
+      server {   # Grafana (opcional)
+        listen 12443 ssl;
+        set $gf http://actaas-monitoring-grafana.monitoring.svc.cluster.local:80;
+        location / {
+          proxy_pass $gf;
+        }
+      }
+      server {   # Prometheus: sesion SSO de oauth2-proxy y grupo apps-grafana
+        listen 13443 ssl;
+        set $prom http://actaas-monitoring-kube-pro-prometheus.monitoring.svc.cluster.local:9090;
+        location = /_oauth2_auth {
+          internal;
+          # proxy_set_header aqui anula los heredados: se repiten los necesarios.
+          proxy_pass http://oauth2-proxy.actaas.svc.cluster.local:4180/oauth2/auth?allowed_groups=apps-grafana;
+          proxy_pass_request_body off;
+          proxy_set_header Content-Length "";
+          proxy_set_header Host $http_host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto https;
+          proxy_set_header X-Forwarded-Host $http_host;
+          proxy_set_header X-Forwarded-Port $public_port;
+          proxy_set_header X-Forwarded-Uri $request_uri;
+        }
+        location @signin {
+          return 302 https://{{ actaas_public_host }}:32443/oauth2/start?rd=https%3A%2F%2F{{ actaas_public_host }}%3A31446%2F;
+        }
+        location / {
+          auth_request /_oauth2_auth;
+          error_page 401 = @signin;
+          proxy_pass $prom;
+        }
+      }
+      server {   # Gitea (repositorios de examen; git por HTTPS)
+        listen 14443 ssl;
+        set $gitea http://gitea-http.git.svc.cluster.local:3000;
+        client_max_body_size 64m;
+        location / {
+          proxy_buffering off;
+          proxy_request_buffering off;
+          proxy_read_timeout 300s;
+          proxy_pass $gitea;
+        }
+      }
+      server {   # Kubeapps: el authProxy del chart (sidecar, cliente kubeapps) valida la sesión y pasa el ID token
+        listen 15443 ssl;
+        set $ka http://kubeapps.kubeapps.svc.cluster.local:80;
+        location / {
+          proxy_read_timeout 300s;
+          # Un proxy_set_header aquí anula los heredados: se repiten. La cabecera Authorization del cliente se descarta;
+          # la pone el authProxy con el ID token del profesor (Kubeapps actúa con su RBAC, oidc:<usuario>).
+          proxy_set_header Host $http_host;
+          proxy_set_header X-Real-IP $remote_addr;
+          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+          proxy_set_header X-Forwarded-Proto https;
+          proxy_set_header X-Forwarded-Host $http_host;
+          proxy_set_header X-Forwarded-Port $public_port;
+          proxy_set_header Upgrade $http_upgrade;
+          proxy_set_header Connection $connection_upgrade;
+          proxy_set_header Authorization "";
+          proxy_pass $ka;
+        }
+      }
+      server {   # Kubernetes Dashboard detrás de oauth2-proxy-dashboard (OIDC en el apiserver)
+        listen 16443 ssl;
+        set $kd http://oauth2-proxy-dashboard.kubernetes-dashboard.svc.cluster.local:4180;
+        # Salida: sin rd, oauth2-proxy envía al end_session de Keycloak (post_logout_redirect_uri).
+        location = /oauth2/sign_out {
+          if ($arg_rd = "") { return 302 /oauth2/sign_out?rd=https%3A%2F%2F{{ actaas_public_host }}%3A31443%2Frealms%2Factaas%2Fprotocol%2Fopenid-connect%2Flogout%3Fclient_id%3Dkubernetes-dashboard%26post_logout_redirect_uri%3Dhttps%253A%252F%252F{{ actaas_public_host }}%253A31449%252F; }
+          proxy_pass $kd;
+        }
+        location / {
+          proxy_read_timeout 300s;
+          proxy_pass $kd;
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: actaas-edge
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: edge-tls}
+spec:
+  replicas: 1
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector:
+    matchLabels: {app: actaas-edge}
+  template:
+    metadata:
+      labels: {app: actaas-edge, app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: edge-tls}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 101, runAsGroup: 101, fsGroup: 101, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: nginx
+          image: docker.io/nginxinc/nginx-unprivileged:1.27-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: keycloak, containerPort: 8443}
+            - {name: guacamole, containerPort: 9443}
+            - {name: catalogue, containerPort: 10443}
+            - {name: jenkins, containerPort: 11443}
+            - {name: grafana, containerPort: 12443}
+            - {name: prometheus, containerPort: 13443}
+            - {name: gitea, containerPort: 14443, protocol: TCP}
+            - {name: kubeapps, containerPort: 15443, protocol: TCP}
+            - {name: dashboard, containerPort: 16443, protocol: TCP}
+          volumeMounts:
+            - {name: conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
+            - {name: tls, mountPath: /etc/nginx/tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe:
+            tcpSocket: {port: keycloak}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: keycloak}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: conf
+          configMap: {name: actaas-edge-nginx}
+        - name: tls
+          secret: {secretName: actaas-edge-tls, defaultMode: 0440}  # legible por fsGroup 101 (nginx)
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: actaas-edge
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: edge-tls}
+spec:
+  type: NodePort
+  selector: {app: actaas-edge}
+  ports:
+    - {name: keycloak, port: 31443, targetPort: keycloak, nodePort: 31443}
+    - {name: guacamole, port: 30443, targetPort: guacamole, nodePort: 30443}
+    - {name: catalogue, port: 32443, targetPort: catalogue, nodePort: 32443}
+    - {name: jenkins, port: 31444, targetPort: jenkins, nodePort: 31444}
+    - {name: grafana, port: 31445, targetPort: grafana, nodePort: 31445}
+    - {name: prometheus, port: 31446, targetPort: prometheus, nodePort: 31446}
+    - {name: gitea, port: 31447, targetPort: gitea, nodePort: 31447, protocol: TCP}
+    - {name: kubeapps, port: 31448, targetPort: kubeapps, nodePort: 31448, protocol: TCP}
+    - {name: dashboard, port: 31449, targetPort: dashboard, nodePort: 31449, protocol: TCP}

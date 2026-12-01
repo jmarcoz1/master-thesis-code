@@ -1,0 +1,9 @@
+# Metadatos del examen. El alumno solo debe cambiar "student".
+exam: fibonacci
+student: alumno3
+language: python
+python: ">=3.11"
+entrypoint: src/exam/fibonacci.py
+functions:
+  - fibonacci
+  - fibonacci_sequence

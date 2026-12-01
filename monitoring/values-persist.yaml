@@ -1,0 +1,22 @@
+# Overlay for: helm upgrade actaas-monitoring ... --reuse-values -f values-persist.yaml
+# Grafana/Prometheus Services must stay NodePort under Helm field ownership.
+grafana:
+  persistence:
+    enabled: true
+    existingClaim: pvc-grafana-persist
+  service:
+    type: NodePort
+    nodePort: 31002
+prometheus:
+  service:
+    type: NodePort
+    nodePort: 31003
+  prometheusSpec:
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: managed-nfs-storage
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 2Gi

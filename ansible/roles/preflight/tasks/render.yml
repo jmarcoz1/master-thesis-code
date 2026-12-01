@@ -1,0 +1,29 @@
+---
+# Copias de exam-ci, jenkins-ci y de los ficheros del rol jenkins_ci con los valores de esta plataforma. Los originales
+# no se tocan. Es un directorio temporal local: no cuenta como cambio.
+- name: Renderizar los árboles
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ role_path }}/files/render-tree.py"
+      - --map
+      - "{{ preflight_render_map | to_json }}"
+      - "{{ exam_ci_src_dir }}={{ actaas_render_dir }}/exam-ci"
+      - "{{ jenkins_ci_src_dir }}={{ actaas_render_dir }}/jenkins-ci"
+      - "{{ playbook_dir }}/../roles/jenkins_ci/files={{ actaas_render_dir }}/jenkins_ci_files"
+  vars:
+    preflight_render_map:
+      "158.42.104.51": "{{ actaas_public_host }}"
+      "~/actaas-deploy/pki/ca.crt": "{{ actaas_ca_cert }}"
+      "$HOME/actaas-deploy/CREDENTIALS.local": "{{ actaas_credentials_file }}"
+      "~/actaas-deploy/CREDENTIALS.local": "{{ actaas_credentials_file }}"
+      "~/.kube/upv-config.txt": "{{ actaas_kubeconfig }}"
+      "storageClassName: managed-nfs-storage": "storageClassName: {{ actaas_storage_class }}"
+  changed_when: false
+  check_mode: false
+
+- name: Usar las copias renderizadas
+  ansible.builtin.set_fact:
+    exam_ci_dir: "{{ actaas_render_dir }}/exam-ci"
+    jenkins_ci_dir: "{{ actaas_render_dir }}/jenkins-ci"
+    jenkins_ci_files: "{{ actaas_render_dir }}/jenkins_ci_files"

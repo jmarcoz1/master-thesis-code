@@ -1,0 +1,35 @@
+flowchart TB
+  U["Alumnado y profesorado<br/>(VPN UPV, navegador)"]
+  EDGE["actaas-edge · ns actaas<br/>nginx TLS, CA interna"]
+  subgraph KCB["Keycloak · ns default · realm actaas"]
+    direction TB
+    FED["Federación LDAP (solo lectura)<br/>LDAP-UPVNET: profesor, teachers,<br/>apps-actaas, apps-jenkins, apps-grafana<br/>LDAP-ALUMNO: alumno, students, apps-actaas"]
+    CL["Clientes OIDC<br/>actaas-web · guacamole · jenkins<br/>grafana · gitea"]
+  end
+  LDAP["OpenLDAP de laboratorio · ns actaas<br/>dc=actaas,dc=local<br/>ou=upvnet · ou=alumno · ou=groups"]
+  UPV["LDAP institucional UPV<br/>(no conectado)"]
+  O2P["oauth2-proxy · ns actaas<br/>cliente actaas-web"]
+  CAT["Catálogo<br/>grupo apps-actaas"]
+  PROM["Prometheus<br/>grupo apps-grafana"]
+  GUAC["Guacamole<br/>cliente guacamole<br/>permisos en MySQL"]
+  JK["Jenkins<br/>cliente jenkins<br/>apps-jenkins, profesor, alumno"]
+  GF["Grafana<br/>cliente grafana<br/>grupo apps-grafana"]
+  GT["Gitea<br/>cliente gitea: claim gitea_access=acceso<br/>orígenes LDAP 1 (ou=alumno) y 3 (ou=upvnet)"]
+  U -->|HTTPS| EDGE
+  EDGE -->|32443| O2P
+  EDGE -->|"31446 (auth_request)"| O2P
+  O2P --> CAT
+  O2P -.-> PROM
+  EDGE -->|30443| GUAC
+  EDGE -->|31444| JK
+  EDGE -->|31445| GF
+  EDGE -->|31447| GT
+  EDGE -->|31443| KCB
+  O2P -.->|OIDC| CL
+  GUAC -.->|OIDC| CL
+  JK -.->|OIDC| CL
+  GF -.->|OIDC| CL
+  GT -.->|OIDC| CL
+  FED -->|"bind cn=keycloak :389"| LDAP
+  GT -->|"bind uid=&lt;u&gt; :389"| LDAP
+  UPV -.-x LDAP

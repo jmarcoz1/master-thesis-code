@@ -1,0 +1,12 @@
+---
+# k9s en el nodo de control (macOS con Homebrew). Solo con --tags k9s.
+- name: Instalar k9s con Homebrew
+  community.general.homebrew:
+    name: k9s
+    state: present
+  when: ansible_facts['os_family'] == 'Darwin'
+
+- name: Versión de k9s
+  ansible.builtin.command: k9s version --short
+  changed_when: false
+  check_mode: false

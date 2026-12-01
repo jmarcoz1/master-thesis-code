@@ -1,0 +1,7 @@
+---
+profile: production
+exclude_paths:
+  - roles/jenkins_ci/files/
+  - roles/exam_ci_workstations/files/
+skip_list:
+  - var-naming[no-role-prefix]

@@ -1,0 +1,12 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: nfs
+  labels:
+    app.kubernetes.io/part-of: actaas
+provisioner: example.com/nfs
+reclaimPolicy: Retain
+parameters:
+  rootSquash: "false"
+mountOptions:
+  - vers=4.1

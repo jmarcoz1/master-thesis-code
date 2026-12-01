@@ -1,0 +1,104 @@
+---
+# Valores por omisión comunes a todos los roles (los del clúster UPV). Cada inventario
+# (inventory/upv, inventory/minikube) los sobrescribe en group_vars/all.yml. Sin secretos.
+
+actaas_platform: upv                      # upv | minikube
+actaas_home: "{{ lookup('env', 'HOME') }}"
+actaas_deploy_dir: "{{ actaas_home }}/actaas-deploy"
+actaas_kubeconfig: "{{ actaas_home }}/.kube/upv-config.txt"
+actaas_credentials_file: "{{ actaas_deploy_dir }}/CREDENTIALS.local"
+
+# Nombre o IP pública del front-end (NodePorts de actaas-edge). Los manifiestos y scripts originales llevan escrita
+# 158.42.104.51; con otro valor se renderizan copias (actaas_render_dir) con el valor sustituido.
+actaas_public_ip: "158.42.104.51"
+actaas_public_host: "{{ actaas_public_ip }}"
+actaas_render_sources: "{{ actaas_public_host != '158.42.104.51' or actaas_platform != 'upv' }}"
+actaas_render_dir: "{{ (lookup('env', 'TMPDIR') | default('/tmp', true)) | regex_replace('/$', '') }}/actaas-render-{{ actaas_platform }}"
+
+# PKI. UPV: CA existente en ~/actaas-deploy/pki (la clave nunca sale de ahí; Ansible solo publica ca.crt y el
+# certificado de servidor). Minikube: CA de prueba desechable generada por el rol actaas_pki.
+actaas_pki_dir: "{{ actaas_deploy_dir }}/pki"
+actaas_pki_generate: false
+actaas_ca_cert: "{{ actaas_pki_dir }}/ca.crt"
+actaas_server_cert: "{{ actaas_pki_dir }}/server.crt"
+actaas_server_key: "{{ actaas_pki_dir }}/server.key"
+
+# Almacenamiento: clase por omisión para los PVC de la plataforma y de las estaciones.
+actaas_storage_class: managed-nfs-storage
+actaas_shared_storage_class: "{{ actaas_storage_class }}"
+actaas_workstation_storage_class: "{{ actaas_storage_class }}"
+actaas_prometheus_storage_class: "{{ actaas_storage_class }}"
+
+# LDAP externo (requisito previo). Keycloak federa dos poblaciones con mappers fijos de grupo.
+actaas_ldap_url: "ldap://openldap.actaas.svc.cluster.local:389"
+actaas_ldap_base_dn: "dc=actaas,dc=local"
+actaas_ldap_bind_dn: "cn=keycloak,{{ actaas_ldap_base_dn }}"
+actaas_ldap_providers:
+  - name: LDAP-UPVNET
+    users_dn: "ou=upvnet,{{ actaas_ldap_base_dn }}"
+    priority: 0
+    groups: [teachers, apps-actaas, apps-jenkins, apps-grafana, profesor]
+  - name: LDAP-ALUMNO
+    users_dn: "ou=alumno,{{ actaas_ldap_base_dn }}"
+    priority: 1
+    groups: [students, apps-actaas, alumno]
+actaas_keycloak_groups: [students, teachers, apps-actaas, apps-jenkins, apps-grafana, alumno, profesor]
+
+# Imágenes propias (sin registro): ficheros docker-archive .tar.gz y referencia por digest.
+actaas_images_dir: "{{ actaas_deploy_dir }}/images"
+actaas_images:
+  # Catálogo 27-11-2026: /shared_home solo lectura salvo SHARED_WRITERS (catalogue-overlay/shared-ro-20261127).
+  - file: leftovers-20261127.oci.tar
+    oci_ide: catalogue
+    ref: "actaas.local/catalogue:upv-20261127"
+    digest: "sha256:59385ff4fb451b8afe9db1e1a64294b83c3296f14053518eb06834acab9a74e1"
+  # Corrector de C (exam-ci/grader-c): gcc, bc y bash con las pruebas de grycap/ACTaaS P1/Face fijadas por commit.
+  - file: leftovers-20261127.oci.tar
+    oci_ide: exam-grader-c
+    ref: "actaas.local/exam-grader-c:upv-20261127"
+    digest: "sha256:d55afa129df3239c627b06a82461c1da5ed4450b42176908511964534d250f9a"
+  - file: vscode-upv-20261123.tar.gz
+    ref: "actaas.local/vscode:upv-20261123"
+    digest: "sha256:91d24bed8e5e573d3ec6551d325789259e1635e3197de5801595669335c6d896"
+  # Los otros seis IDE (23-11-2026): un archivo OCI con capas compartidas (scripts/images/docker-to-oci.py);
+  # import-images-oci.sh comprueba el disco de cada nodo (máximo 80 %) antes de cada imagen.
+  - file: workstations-upv-20261123.oci.tar
+    oci_ide: codeblocks
+    ref: "actaas.local/codeblocks:upv-20261123"
+    digest: "sha256:da0a90bf93ca7d1be5ad209b19f8a47f8ff461711ca42e72eca32fda33c41dd1"
+  - file: workstations-upv-20261123.oci.tar
+    oci_ide: geany
+    ref: "actaas.local/geany:upv-20261123"
+    digest: "sha256:4518d3c99b1048eb996d4194fa13f6f145e5f1d4290aedacf3a5f19540fbfb49"
+  - file: workstations-upv-20261123.oci.tar
+    oci_ide: jupyter
+    ref: "actaas.local/jupyter:upv-20261123"
+    digest: "sha256:edba37974775a2a1aff7eddca835a0400678bb0da9eff3bd9b4be5507c2fbb7d"
+  - file: workstations-upv-20261123.oci.tar
+    oci_ide: bluej
+    ref: "actaas.local/bluej:upv-20261123"
+    digest: "sha256:abdcd79ba4bdff79ae3a41669e5bbfd14a76d451351e36b810712955ffe591fb"
+  - file: workstations-upv-20261123.oci.tar
+    oci_ide: spyder
+    ref: "actaas.local/spyder:upv-20261123"
+    digest: "sha256:0471c808f59bc40e62db74d40ea03948fddb69e64cd106b7a7f3cb903b04551d"
+  - file: workstations-upv-20261123.oci.tar
+    oci_ide: eclipse
+    ref: "actaas.local/eclipse:upv-20261123"
+    digest: "sha256:b937226b15f0b9b9cc1bc191425ba38dc94237dbad52dba0342c9d5f65ec69f2"
+# UPV: importar en los workers crea pods privilegiados (import-image-pinned.sh); solo con este interruptor.
+actaas_images_import: false
+actaas_image_nodes: []
+actaas_minikube_profile: actaas-repro
+
+# Monitorización
+actaas_monitoring_chart_version: "82.2.0"
+actaas_monitoring_release: actaas-monitoring
+
+# Seguridad operativa: con false, los recursos que reinician servicios solo se comparan (kubectl diff).
+actaas_allow_disruptive: false
+# Las tareas que manejan secretos ocultan su salida. Poner a false solo para depurar en un clúster de prueba.
+actaas_no_log: true
+# Script de importación por digest (repositorio: upv/scripts/images; Mac: ~/actaas-deploy/actaas-upv/scripts/images).
+actaas_import_script: "{{ playbook_dir }}/../../scripts/images/import-image-pinned.sh"
+actaas_import_oci_script: "{{ playbook_dir }}/../../scripts/images/import-images-oci.sh"

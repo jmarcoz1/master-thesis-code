@@ -1,0 +1,16 @@
+---
+# FIXTURE DE PRUEBA, FUERA DEL PRODUCTO. Solo para el inventario minikube: sustituye a los requisitos previos que en la
+# UPV ya existen (NFS /pv con aprovisionador y OpenLDAP del laboratorio). Nunca se ejecuta contra la UPV.
+#   ansible-playbook -i inventory/minikube playbooks/fixtures-minikube.yml
+- name: Requisitos previos simulados en Minikube (NFS y OpenLDAP de laboratorio)
+  hosts: control
+  gather_facts: false
+  pre_tasks:
+    - name: Solo en Minikube
+      ansible.builtin.assert:
+        that: actaas_platform == 'minikube'
+        fail_msg: "fixtures-minikube.yml solo se usa con el inventario minikube"
+  roles:
+    - role: preflight
+    - role: actaas_secrets
+    - role: test_fixtures

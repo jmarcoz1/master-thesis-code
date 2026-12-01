@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: geany
+  labels:
+    app: geany
+    app.kubernetes.io/part-of: actaas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: geany
+  template:
+    metadata:
+      labels:
+        app: geany
+        app.kubernetes.io/part-of: actaas
+    spec:
+      containers:
+        - name: geany
+          image: actaas-geany:day1
+          imagePullPolicy: Never
+          env:
+            - name: APP
+              value: geany
+            - name: VNC_PASSWORD
+              value: CHANGE_ME
+          ports:
+            - containerPort: 5901
+              name: vnc
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              memory: 128Mi
+              cpu: 50m
+            limits:
+              memory: 384Mi
+          readinessProbe:
+            tcpSocket:
+              port: 5901
+            initialDelaySeconds: 8
+            periodSeconds: 10
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+             claimName: pvc-geany-nfs

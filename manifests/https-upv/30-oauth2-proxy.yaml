@@ -1,0 +1,99 @@
+# PREPARADO, NO APLICADO. oauth2-proxy en modo proxy inverso delante del catalogo.
+# Requiere: actaas-auth-ca (ya creado), Secret actaas-oidc (https-oidc-secrets.sh),
+# cliente actaas-web en Keycloak y el emisor https://158.42.104.51:31443/realms/actaas.
+# Sesion en cookie cifrada (sin Redis) para no consumir memoria adicional en los workers.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: oauth2-proxy-config
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: auth-proxy}
+data:
+  oauth2-proxy.cfg: |
+    provider = "keycloak-oidc"
+    http_address = "0.0.0.0:4180"
+    oidc_issuer_url = "https://158.42.104.51:31443/realms/actaas"
+    client_id = "actaas-web"
+    redirect_url = "https://158.42.104.51:32443/oauth2/callback"
+    scope = "openid profile email"
+    code_challenge_method = "S256"
+    provider_ca_files = ["/ca/ca.crt"]
+    email_domains = ["actaas.local"]
+    allowed_groups = ["apps-actaas"]
+    cookie_name = "__Secure-actaas"
+    cookie_secure = true
+    cookie_httponly = true
+    cookie_samesite = "lax"
+    cookie_expire = "1h"
+    cookie_refresh = "5m"
+    session_store_type = "cookie"
+    upstreams = ["http://catalogue.actaas.svc.cluster.local:8080/"]
+    reverse_proxy = true
+    # El catalogo valida el ID token (aud actaas-web, iss, firma, grupo apps-actaas).
+    pass_authorization_header = true
+    pass_access_token = false
+    pass_user_headers = false
+    skip_provider_button = true
+    whitelist_domains = ["158.42.104.51:32443"]
+    request_logging = false
+    silence_ping_logging = true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oauth2-proxy
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: auth-proxy}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: oauth2-proxy}
+  template:
+    metadata:
+      labels: {app: oauth2-proxy, app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: auth-proxy}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: oauth2-proxy
+          image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.0
+          imagePullPolicy: IfNotPresent
+          args: [--config=/config/oauth2-proxy.cfg]
+          env:
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: actaas-oidc, key: client-secret}}
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom: {secretKeyRef: {name: actaas-oidc, key: cookie-secret}}
+          ports:
+            - {name: http, containerPort: 4180}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: ca, mountPath: /ca, readOnly: true}
+          readinessProbe:
+            httpGet: {path: /ready, port: http}
+          livenessProbe:
+            httpGet: {path: /ping, port: http}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap: {name: oauth2-proxy-config}
+        - name: ca
+          configMap: {name: actaas-auth-ca}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: oauth2-proxy
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: auth-proxy}
+spec:
+  type: ClusterIP
+  selector: {app: oauth2-proxy}
+  ports:
+    - {name: http, port: 4180, targetPort: http}

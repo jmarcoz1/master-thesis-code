@@ -1,0 +1,24 @@
+sequenceDiagram
+  participant A as Alumno
+  participant E as actaas-edge (31447)
+  participant G as Gitea
+  participant L as OpenLDAP
+  participant J as Jenkins (exam-entrega-ALUMNO)
+  participant P as Pod de corrección
+  participant W as Pushgateway
+  participant F as Prometheus / Grafana
+  A->>E: git push origin entrega (HTTPS, usuario y contraseña)
+  E->>G: proxy HTTP :3000
+  G->>L: bind uid=alumno,ou=alumno
+  L-->>G: credenciales válidas
+  G->>G: permiso de escritura solo en fibonacci-alumno
+  G->>J: POST /generic-webhook-trigger/invoke (Authorization: Bearer token)
+  J->>J: solo el job del alumno acepta "refs/heads/entrega examenes/EXAMEN-ALUMNO"
+  J->>J: EXAM desde el nombre del repositorio, STUDENTS fijo
+  J->>P: pod en jenkins-agents (BRANCH=entrega)
+  P->>G: clona plantilla, corrector y rama entrega (gitea-ci)
+  P->>P: grade.py: estructura, copia limpia, pytest
+  P->>W: PUT métricas (exam, student)
+  P->>J: JUnit, SUCCESS o UNSTABLE
+  F->>W: scrape cada 15 s
+  A->>J: consulta su build (Keycloak, lectura solo de su job)

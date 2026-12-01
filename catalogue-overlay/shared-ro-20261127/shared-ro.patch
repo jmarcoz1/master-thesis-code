@@ -1,0 +1,85 @@
+diff -ru orig/chart/templates/deployment.yaml app/chart/templates/deployment.yaml
+--- orig/chart/templates/deployment.yaml	2026-11-17 11:35:02.000000000 +0100
++++ app/chart/templates/deployment.yaml	2026-11-27 11:54:12.660774650 +0100
+@@ -48,7 +48,8 @@
+             {{- toYaml .Values.resources | nindent 12 }}
+           volumeMounts:
+             - {name: home, mountPath: {{ .Values.storage.userMountPath | quote }}}
+-            - {name: shared, mountPath: {{ .Values.storage.sharedMountPath | quote }}}
++            # /shared_home: solo lectura para el alumnado; escritura solo con storage.sharedReadOnly=false (profesorado).
++            - {name: shared, mountPath: {{ .Values.storage.sharedMountPath | quote }}, readOnly: {{ .Values.storage.sharedReadOnly }}}
+             - {name: shm, mountPath: /dev/shm}
+       volumes:
+         - name: home
+diff -ru orig/chart/values.yaml app/chart/values.yaml
+--- orig/chart/values.yaml	2026-11-17 11:35:02.000000000 +0100
++++ app/chart/values.yaml	2026-11-27 11:54:12.660774650 +0100
+@@ -14,6 +14,8 @@
+   sharedPvc: shared-home
+   userMountPath: /root
+   sharedMountPath: /shared_home
++  # true salvo para los usuarios de SHARED_WRITERS (el catálogo lo fija en cada despliegue).
++  sharedReadOnly: true
+ resources:
+   requests: {cpu: 100m, memory: 384Mi}
+   limits: {cpu: "2", memory: 1536Mi}
+diff -ru orig/services/helm.py app/services/helm.py
+--- orig/services/helm.py	2026-11-17 11:35:02.000000000 +0100
++++ app/services/helm.py	2026-11-27 11:54:20.104754884 +0100
+@@ -3,6 +3,8 @@
+ import os
+ import subprocess
+ 
++from .tenancy import shared_writers
++
+ 
+ class Helm:
+     def __init__(self, chart, timeout=240):
+@@ -32,7 +34,9 @@
+     def deploy(self, user, ide, namespace, metadata):
+         name = user + "-" + ide
+         self.run("upgrade", "--install", name, self.chart, "-f", self.chart + "/" + metadata["chartValues"],
+-                 "-n", namespace, "--set-string", "userName=" + user, "--timeout", str(self.timeout) + "s")
++                 "-n", namespace, "--set-string", "userName=" + user,
++                 "--set", "storage.sharedReadOnly=" + ("false" if user in shared_writers() else "true"),
++                 "--timeout", str(self.timeout) + "s")
+ 
+     def delete(self, name, namespace):
+         if self.exists(name, namespace):
+diff -ru orig/services/tenancy.py app/services/tenancy.py
+--- orig/services/tenancy.py	2026-11-23 12:58:10.000000000 +0100
++++ app/services/tenancy.py	2026-11-27 11:54:12.664774639 +0100
+@@ -10,6 +10,11 @@
+     return user
+ 
+ 
++def shared_writers():
++    """Usuarios (profesorado) cuya estación monta /shared_home con escritura; el resto, solo lectura."""
++    return {u.strip() for u in os.getenv("SHARED_WRITERS", "").split(",") if u.strip()}
++
++
+ def namespace(user):
+     validate_user(user)
+     expected = "student-" + user
+diff -ru orig/services/workstation.py app/services/workstation.py
+--- orig/services/workstation.py	2026-11-23 12:58:10.000000000 +0100
++++ app/services/workstation.py	2026-11-27 11:54:20.104754884 +0100
+@@ -8,7 +8,7 @@
+ 
+ from .guacamole import GuacamoleError
+ from .metrics import record
+-from .tenancy import namespace as tenant_namespace
++from .tenancy import namespace as tenant_namespace, shared_writers
+ 
+ logger = logging.getLogger("actaas.lifecycle")
+ 
+@@ -20,7 +20,8 @@
+ 
+     def exam_repositories(self, user):
+         """exam-ci: Gitea account and exam repositories of the student. Best effort: never blocks a workstation."""
+-        if not self.gitea:
++        if not self.gitea or user in shared_writers():
++            # Las cuentas de profesorado (SHARED_WRITERS) no reciben repositorios de examen.
+             return None
+         try:
+             return self.gitea.ensure_student(user)

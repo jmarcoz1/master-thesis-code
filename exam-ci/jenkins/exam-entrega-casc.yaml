@@ -1,0 +1,57 @@
+# Fragmentos JCasC añadidos para las entregas por push (jenkins-casc, default).
+# 1) En credentials.system.domainCredentials[0].credentials:
+          - string:
+              scope: GLOBAL
+              id: "gitea-webhook-token"
+              secret: "${GITEA_WEBHOOK_TOKEN}"
+              description: "Token del webhook de Gitea (Generic Webhook Trigger, job exam-entrega)"
+# 2) En jobs:
+  - script: |
+      pipelineJob('exam-entrega') {
+        description('Corrección al entregar: un push a la rama entrega de examenes/EXAMEN-ALUMNO en Gitea lanza este job por webhook y se corrige solo a ese alumno con las pruebas oficiales. Los pushes a otras ramas no lanzan nada.')
+        parameters {
+          stringParam('EXAM', 'fibonacci', 'Examen (lo fija el webhook a partir del nombre del repositorio)')
+          stringParam('STUDENTS', '', 'Alumno (lo fija el webhook a partir del nombre del repositorio EXAMEN-ALUMNO)')
+          stringParam('BRANCH', 'entrega', 'Rama que se corrige')
+        }
+        logRotator { numToKeep(100) }
+        properties {
+          pipelineTriggers {
+            triggers {
+              genericTrigger {
+                genericVariables {
+                  genericVariable { key('REF'); value('$.ref') }
+                  genericVariable { key('REPO_FULL'); value('$.repository.full_name') }
+                  genericVariable { key('EXAM'); value('$.repository.name'); regexpFilter('-.*$') }
+                  genericVariable { key('STUDENTS'); value('$.repository.name'); regexpFilter('^[a-z0-9]+-') }
+                }
+                tokenCredentialId('gitea-webhook-token')
+                causeString('Entrega por push en $REPO_FULL')
+                printContributedVariables(false)
+                printPostContent(false)
+                silentResponse(false)
+                shouldNotFlatten(false)
+                regexpFilterText('$REF $REPO_FULL')
+                regexpFilterExpression('^refs/heads/entrega examenes/[a-z0-9]+-[a-z0-9-]+$')
+              }
+            }
+          }
+        }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote {
+                  url('http://gitea-http.git.svc.cluster.local:3000/examenes/actaas-exam-ci.git')
+                  credentials('gitea-ci')
+                }
+                branch('*/main')
+              }
+            }
+            scriptPath('Jenkinsfile')
+            lightweight(true)
+          }
+        }
+      }
+# 3) plugins.txt: generic-webhook-trigger:2.4.3
+# 4) Variable de entorno: kubectl -n default set env deploy/jenkins --from=secret/gitea-webhook --prefix=GITEA_WEBHOOK_ --keys=token

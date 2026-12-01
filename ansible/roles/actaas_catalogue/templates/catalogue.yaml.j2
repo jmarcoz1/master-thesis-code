@@ -1,0 +1,95 @@
+# Generado por Ansible (actaas_catalogue). Catálogo: ConfigMap catalogue-upv-env (hardening-upv/20 más las variables
+# GITEA_* de exam_ci_catalogue), Deployment con la imagen por digest y GITEA_TOKEN, y Service.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: catalogue-upv-env
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+data:
+  KEYCLOAK_ISSUER: "https://{{ actaas_public_host }}:31443/realms/actaas"
+  KEYCLOAK_CLIENT_ID: "actaas-web"
+  CATALOGUE_ORIGIN: "https://{{ actaas_public_host }}:32443"
+  USER_NAMESPACES: '{{ actaas_user_namespaces | to_json(separators=(',', ':')) }}'
+  ACTAAS_NAMESPACE: "actaas"
+  GUACAMOLE_API: "http://guacamole-service.default.svc.cluster.local:8080/guacamole/api"
+  PROMETHEUS_MULTIPROC_DIR: /metrics
+  NETWORK_POLICY_ENFORCED: "true"
+  WORKSTATION_STORAGE_CLASS: "{{ actaas_workstation_storage_class }}"
+  GUACAMOLE_URL: "https://{{ actaas_public_host }}:30443/guacamole/"
+  JENKINS_URL: "https://{{ actaas_public_host }}:31444/"
+  GITEA_API: "{{ catalogue_gitea_api }}"
+  GITEA_ORG: "{{ catalogue_gitea_org }}"
+  GITEA_EXAMS: "{{ catalogue_gitea_exams }}"
+  GITEA_LDAP_SOURCE_ID: "{{ catalogue_gitea_ldap_source_id }}"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalogue
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: catalogue}
+  template:
+    metadata:
+      labels: {app: catalogue, app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+    spec:
+      serviceAccountName: actaas-catalogue
+      securityContext: {fsGroup: 65532, runAsUser: 65532, runAsGroup: 65532, runAsNonRoot: true}
+      containers:
+        - name: catalogue
+          image: {{ catalogue_image }}
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: {name: catalogue-upv-env}
+          env:
+            # Token de Gitea del catálogo (Secret creado por el rol exam_ci_catalogue). Va primero, en el mismo
+            # orden en que lo deja el parche de exam_ci_catalogue en la UPV, para que kubectl diff no vea cambios.
+            - name: GITEA_TOKEN
+              valueFrom: {secretKeyRef: {name: catalogue-gitea, key: token}}
+            - name: CATALOGUE_SESSION_SECRET
+              valueFrom: {secretKeyRef: {name: catalogue-credentials, key: CATALOGUE_SESSION_SECRET}}
+            - name: GUAC_PROVISIONER_USER
+              valueFrom: {secretKeyRef: {name: catalogue-credentials, key: GUAC_ADMIN_USER}}
+            - name: GUAC_PROVISIONER_PASSWORD
+              valueFrom: {secretKeyRef: {name: catalogue-credentials, key: GUAC_ADMIN_PASSWORD}}
+            # Estaciones con /shared_home de escritura (profesorado); el resto lo monta solo lectura.
+            - name: SHARED_WRITERS
+              value: "{{ catalogue_shared_writers | default([]) | join(',') }}"
+          ports:
+            - {name: http, containerPort: 8080}
+          volumeMounts:
+            - {name: metrics, mountPath: /metrics}
+            - {name: ca, mountPath: /ca, readOnly: true}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          resources:
+            # 27-11: límite de 384 a 768 MiB y petición de 128 a 256 MiB (reposo cercano a 200 MiB). Cada orden de la
+            # CLI dentro del pod carga el controlador completo; con 384 MiB tres a la vez terminaron por OOM.
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: metrics
+          emptyDir: {}
+        # CA interna de ACTaaS (solo certificado), creada por scripts/apply-auth-ca-actaas.sh.
+        - name: ca
+          configMap: {name: actaas-auth-ca}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalogue
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+spec:
+  type: ClusterIP
+  selector: {app: catalogue}
+  ports:
+    - {name: http, port: 8080, targetPort: http}

@@ -1,0 +1,76 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: guacamole
+  labels:
+    app: guacamole
+    app.kubernetes.io/part-of: actaas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: guacamole
+  template:
+    metadata:
+      labels:
+        app: guacamole
+        app.kubernetes.io/part-of: actaas
+    spec:
+      containers:
+        - name: guacamole
+          image: guacamole/guacamole:1.5.5
+          env:
+            - name: GUACD_HOSTNAME
+              value: guacd-service
+            - name: GUACD_PORT
+              value: "4822"
+            - name: MYSQL_HOSTNAME
+              value: mysql-service
+            - name: MYSQL_PORT
+              value: "3306"
+            - name: MYSQL_DATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: database
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: username
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: password
+            - name: OPENID_AUTHORIZATION_ENDPOINT
+              value: http://127.0.0.1:31001/realms/actaas/protocol/openid-connect/auth
+            - name: OPENID_JWKS_ENDPOINT
+              value: http://keycloak-service:8080/realms/actaas/protocol/openid-connect/certs
+            - name: OPENID_ISSUER
+              value: http://127.0.0.1:31001/realms/actaas
+            - name: OPENID_CLIENT_ID
+              value: guacamole
+            - name: OPENID_REDIRECT_URI
+              value: http://127.0.0.1:30000/guacamole
+            - name: OPENID_USERNAME_CLAIM_TYPE
+              value: preferred_username
+            - name: OPENID_GROUPS_CLAIM_TYPE
+              value: groups
+            - name: EXTENSION_PRIORITY
+              value: "*, openid"
+          ports:
+            - containerPort: 8080
+              name: http
+          resources:
+            requests:
+              memory: 256Mi
+              cpu: 100m
+            limits:
+              memory: 768Mi
+          readinessProbe:
+            httpGet:
+              path: /guacamole/
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 10

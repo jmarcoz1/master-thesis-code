@@ -1,0 +1,17 @@
+---
+- name: Gitea, Pushgateway, panel, entrega por rama, SSO, acceso desde las estaciones y alta automática desde el catálogo
+  hosts: control
+  gather_facts: false
+  roles:
+    - role: preflight
+      tags: [always]
+    - role: exam_ci_base
+      tags: [base]
+    - role: exam_ci_entrega
+      tags: [entrega]
+    - role: exam_ci_sso
+      tags: [sso]
+    - role: exam_ci_workstations
+      tags: [workstations]
+    - role: exam_ci_catalogue
+      tags: [catalogue]

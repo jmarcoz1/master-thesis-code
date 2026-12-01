@@ -1,0 +1,95 @@
+---
+# Gitea, Pushgateway, políticas de red base y panel de Grafana (22-11-2026), con el Deployment de Gitea del 23-11.
+- name: Gitea (namespace git, PVC, Deployment con ROOT_URL público, SSO y CA, Service)
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ exam_ci_dir }}/manifests/10-gitea.yaml"
+    kapply_disruptive: true
+
+- name: Fichero temporal para el ConfigMap de la CA
+  ansible.builtin.tempfile:
+    state: file
+    suffix: .yaml
+  register: exam_ci_ca_tmp
+  check_mode: false
+  changed_when: false
+
+- name: Generar el ConfigMap git/actaas-ca (solo el certificado público)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    kubectl -n git create configmap actaas-ca --from-file=ca.crt={{ actaas_ca_cert | quote }} \
+      --dry-run=client -o yaml > {{ exam_ci_ca_tmp.path | quote }}
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: false
+  check_mode: false
+
+- name: ConfigMap git/actaas-ca
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ exam_ci_ca_tmp.path }}"
+    kapply_disruptive: false
+
+- name: Borrar el fichero temporal
+  ansible.builtin.file:
+    path: "{{ exam_ci_ca_tmp.path }}"
+    state: absent
+  check_mode: false
+  changed_when: false
+
+- name: Pushgateway, políticas de red base y panel de Grafana
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ exam_ci_dir }}/manifests/{{ item.f }}"
+    kapply_disruptive: "{{ item.d }}"
+  loop:
+    - {f: 20-pushgateway.yaml, d: true}
+    - {f: 30-networkpolicies.yaml, d: false}
+    - {f: 40-grafana-dashboard-configmap.yaml, d: false}
+
+- name: Esperar a Gitea
+  ansible.builtin.command: kubectl -n git rollout status deploy/gitea --timeout=300s
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Sembrar Gitea (Secrets, administrador, jenkins-ci, organización, equipo y repositorios; idempotente)
+  ansible.builtin.command: bash {{ (exam_ci_dir ~ '/scripts/seed-gitea.sh') | quote }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: exam_ci_seed
+  changed_when: "'creado' in exam_ci_seed.stdout or 'HTTP 201' in exam_ci_seed.stdout or 'subiendo contenido' in exam_ci_seed.stdout"
+  when: not ansible_check_mode
+
+# En un clúster nuevo Jenkins arranca antes de que exista default/gitea-ci (referencia opcional): sin este reinicio
+# GITEA_CI_PASSWORD queda vacío y los jobs no pueden leer los repositorios.
+- name: Reiniciar Jenkins si se acaba de crear el Secret gitea-ci
+  ansible.builtin.command: kubectl -n default rollout restart deploy/jenkins
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - exam_ci_seed.stdout is defined
+    - "'default/gitea-ci creado' in exam_ci_seed.stdout"
+    - actaas_allow_disruptive | bool
+
+- name: Esperar a Jenkins tras el reinicio
+  ansible.builtin.command: kubectl -n default rollout status deploy/jenkins --timeout=600s
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: false
+  when:
+    - not ansible_check_mode
+    - exam_ci_seed.stdout is defined
+    - "'default/gitea-ci creado' in exam_ci_seed.stdout"
+    - actaas_allow_disruptive | bool

@@ -1,0 +1,78 @@
+# Generado por Ansible (actaas_kubeapps). Reconciliador de conexiones de Guacamole para los puestos de Kubeapps.
+# CronJob en actaas (usa el Secret catalogue-credentials del catálogo) con la imagen del catálogo fijada por digest.
+# Igualado en el clúster el 27-11-2026 a las 13:49:42 CET (antes usaba upv-20261123b; solo se aplicó este CronJob).
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: kubeapps-guac-sync, namespace: actaas, labels: {app.kubernetes.io/part-of: actaas}}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: kubeapps-guac-sync, namespace: kubeapps-apps, labels: {app.kubernetes.io/part-of: actaas}}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [list]}
+  - {apiGroups: [""], resources: [secrets], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: kubeapps-guac-sync, namespace: kubeapps-apps, labels: {app.kubernetes.io/part-of: actaas}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: kubeapps-guac-sync}
+subjects: [{kind: ServiceAccount, name: kubeapps-guac-sync, namespace: actaas}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: kubeapps-guac-sync, namespace: actaas, labels: {app.kubernetes.io/part-of: actaas}}
+data:
+  guac-sync.py: |
+    {{ lookup('file', playbook_dir ~ '/../../kubeapps/guac-sync.py') | indent(4) }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: kubeapps-guac-sync, namespace: actaas, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  schedule: "* * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 50
+      ttlSecondsAfterFinished: 600
+      template:
+        metadata:
+          labels: {app: kubeapps-guac-sync, app.kubernetes.io/part-of: actaas}
+        spec:
+          serviceAccountName: kubeapps-guac-sync
+          restartPolicy: Never
+          securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: sync
+              image: "{{ catalogue_image }}"
+              imagePullPolicy: IfNotPresent
+              command: [python3, /sync/guac-sync.py]
+              env:
+                - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+                - {name: GUACAMOLE_API, value: "http://guacamole-service.default.svc.cluster.local:8080/guacamole/api"}
+                - {name: GUAC_PROVISIONER_USER, valueFrom: {secretKeyRef: {name: catalogue-credentials, key: GUAC_ADMIN_USER}}}
+                - {name: GUAC_PROVISIONER_PASSWORD, valueFrom: {secretKeyRef: {name: catalogue-credentials, key: GUAC_ADMIN_PASSWORD}}}
+              resources: {requests: {cpu: 10m, memory: 48Mi}, limits: {cpu: 200m, memory: 128Mi}}
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              volumeMounts: [{name: script, mountPath: /sync, readOnly: true}]
+          volumes:
+            - {name: script, configMap: {name: kubeapps-guac-sync}}
+---
+# Sin entrada para el reconciliador; Guacamole lo admite en 8080 con una política aditiva.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: kubeapps-guac-sync-no-ingress, namespace: actaas, labels: {app.kubernetes.io/part-of: actaas}}
+spec: {podSelector: {matchLabels: {app: kubeapps-guac-sync}}, policyTypes: [Ingress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: guacamole-from-kubeapps-guac-sync, namespace: default, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: guacamole}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: actaas}}, podSelector: {matchLabels: {app: kubeapps-guac-sync}}}]
+      ports: [{port: 8080, protocol: TCP}]

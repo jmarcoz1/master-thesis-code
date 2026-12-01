@@ -1,0 +1,56 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: actaas-provisioner
+  labels: {release: actaas-monitoring}
+spec:
+  namespaceSelector:
+    matchNames: [actaas]
+  selector:
+    matchLabels: {app.kubernetes.io/component: provisioner}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: actaas-alerts
+  labels: {release: actaas-monitoring}
+spec:
+  groups:
+    - name: actaas
+      rules:
+        - alert: WorkstationUnavailable
+          expr: (kube_deployment_spec_replicas - kube_deployment_status_replicas_available) * on(namespace,deployment) group_left(label_actaas_ide) kube_deployment_labels{label_app_kubernetes_io_component="workstation"} > 0
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: 'Workstation {{ $labels.namespace }}/{{ $labels.deployment }} unavailable'}
+        - alert: ACTaaSPodCrashLooping
+          expr: kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"} * on(namespace,pod) group_left() kube_pod_labels{label_app_kubernetes_io_part_of="actaas"} > 0
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: 'ACTaaS Pod {{ $labels.pod }} crash looping'}
+        - alert: ACTaaSHighRestarts
+          expr: increase(kube_pod_container_status_restarts_total[10m]) * on(namespace,pod) group_left() kube_pod_labels{label_app_kubernetes_io_part_of="actaas"} > 3
+          labels: {severity: warning}
+          annotations: {summary: 'ACTaaS Pod {{ $labels.pod }} restarted more than three times'}
+        - alert: ProvisioningFailures
+          expr: sum(increase(actaas_workstation_create_failures_total[10m])) > 0
+          labels: {severity: warning}
+          annotations: {summary: 'Workstation provisioning failures in the last ten minutes'}
+        - alert: GuacamoleRegistrationFailures
+          expr: sum(increase(actaas_guacamole_registration_failures_total[10m])) > 0
+          labels: {severity: warning}
+          annotations: {summary: 'Guacamole registration failures in the last ten minutes'}
+        - alert: ClusterMemoryPressure
+          expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: 'Less than 10 percent node memory available'}
+        - alert: ACTaaSPVCPending
+          expr: kube_persistentvolumeclaim_status_phase{phase="Pending",namespace=~"default|actaas|student-.*|monitoring"} == 1
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: 'PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} Pending'}

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: workstation
+description: ACTaaS shared desktop contract for Victoria's six IDEs
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

@@ -1,0 +1,121 @@
+---
+# Alta automática en Gitea desde el catálogo (23-11-2026). Al aprovisionar o reconciliar una estación, el catálogo
+# crea la política actaas-gitea-egress del namespace del alumno, su cuenta de Gitea vinculada al LDAP y su
+# repositorio examenes/<examen>-<alumno> generado desde la plantilla. Este rol prepara Gitea (plantilla, cuenta de
+# servicio actaas-catalogue con token de alcance limitado, Secret actaas/catalogue-gitea), abre la red de Gitea al
+# catálogo (manifests/80) y fija la imagen del catálogo por digest con las variables GITEA_* (reinicia el catálogo).
+- name: Entrada a Gitea desde el catálogo
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ exam_ci_dir }}/manifests/80-gitea-from-catalogue.yaml"
+    kapply_disruptive: false
+
+- name: Plantilla, cuenta de servicio, token y Secret actaas/catalogue-gitea (idempotente)
+  ansible.builtin.command: bash {{ (exam_ci_dir ~ '/scripts/setup-catalogue-gitea.sh') | quote }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+    EXAMS: "{{ catalogue_gitea_exams }}"
+    CRED: "{{ actaas_credentials_file }}"
+  register: exam_ci_catalogue_setup
+  changed_when: "'HTTP 201' in exam_ci_catalogue_setup.stdout or 'created' in exam_ci_catalogue_setup.stdout"
+  when: not ansible_check_mode
+
+- name: Leer el Deployment del catálogo (solo lectura)
+  ansible.builtin.command: kubectl -n actaas get deploy catalogue -o json
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: exam_ci_catalogue_deploy
+  changed_when: false
+  check_mode: false
+
+- name: Leer el ConfigMap catalogue-upv-env (solo lectura)
+  ansible.builtin.command: kubectl -n actaas get cm catalogue-upv-env -o jsonpath={.data}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: exam_ci_catalogue_cm
+  changed_when: false
+  check_mode: false
+
+- name: Calcular las diferencias del catálogo
+  ansible.builtin.set_fact:
+    exam_ci_catalogue_env_wanted:
+      GITEA_API: "{{ catalogue_gitea_api }}"
+      GITEA_ORG: "{{ catalogue_gitea_org }}"
+      GITEA_EXAMS: "{{ catalogue_gitea_exams }}"
+      GITEA_LDAP_SOURCE_ID: "{{ catalogue_gitea_ldap_source_id | string }}"
+    exam_ci_catalogue_container: >-
+      {{ (exam_ci_catalogue_deploy.stdout | from_json).spec.template.spec.containers
+         | selectattr('name', 'equalto', 'catalogue') | first }}
+    exam_ci_catalogue_env_live: "{{ exam_ci_catalogue_cm.stdout | from_json }}"
+
+- name: "Diferencias: ConfigMap catalogue-upv-env (variables GITEA_*)"
+  ansible.builtin.debug:
+    msg: "en vivo={{ exam_ci_catalogue_env_subset }} deseado={{ exam_ci_catalogue_env_wanted }}"
+  vars:
+    exam_ci_catalogue_env_subset: >-
+      {{ exam_ci_catalogue_env_live | dict2items
+         | selectattr('key', 'in', exam_ci_catalogue_env_wanted.keys() | list) | items2dict }}
+  register: exam_ci_catalogue_cm_diff
+  changed_when: exam_ci_catalogue_env_subset != exam_ci_catalogue_env_wanted
+
+- name: "Diferencias: Deployment catalogue (imagen por digest y token de Gitea)"
+  ansible.builtin.debug:
+    msg: >-
+      imagen en vivo={{ exam_ci_catalogue_container.image }} deseada={{ catalogue_image }};
+      GITEA_TOKEN={{ 'GITEA_TOKEN' in (exam_ci_catalogue_container.env | default([]) | map(attribute='name') | list) }}
+  register: exam_ci_catalogue_deploy_diff
+  changed_when: >-
+    exam_ci_catalogue_container.image != catalogue_image or
+    'GITEA_TOKEN' not in (exam_ci_catalogue_container.env | default([]) | map(attribute='name') | list)
+
+- name: Variables GITEA_* en catalogue-upv-env (se leen en el próximo arranque del catálogo)
+  ansible.builtin.command:
+    argv: [kubectl, -n, actaas, patch, cm, catalogue-upv-env, --type, merge, -p, "{{ {'data': exam_ci_catalogue_env_wanted} | to_json }}"]
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: true
+  when:
+    - exam_ci_catalogue_cm_diff is changed
+    - not ansible_check_mode
+
+- name: "Aviso: el catálogo se reinicia al cambiar su Deployment"
+  ansible.builtin.debug:
+    msg: >-
+      El Deployment del catálogo tiene diferencias (estrategia Recreate: ~1 min sin catálogo; las estaciones en marcha
+      no se tocan). No se aplica porque actaas_allow_disruptive=false.
+  when:
+    - exam_ci_catalogue_deploy_diff is changed
+    - not actaas_allow_disruptive | bool
+
+- name: Imagen por digest y GITEA_TOKEN desde el Secret actaas/catalogue-gitea (reinicia el catálogo)
+  ansible.builtin.command:
+    argv: [kubectl, -n, actaas, patch, deploy, catalogue, -p, "{{ exam_ci_catalogue_patch | to_json }}"]
+  vars:
+    exam_ci_catalogue_patch:
+      spec:
+        template:
+          spec:
+            containers:
+              - name: catalogue
+                image: "{{ catalogue_image }}"
+                env:
+                  - name: GITEA_TOKEN
+                    valueFrom: {secretKeyRef: {name: catalogue-gitea, key: token}}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: true
+  when:
+    - exam_ci_catalogue_deploy_diff is changed or exam_ci_catalogue_cm_diff is changed
+    - actaas_allow_disruptive | bool
+    - not ansible_check_mode
+
+- name: Esperar al catálogo
+  # wait y no rollout status: en un clúster nuevo el pod espera al Secret catalogue-gitea y el Deployment puede
+  # haber superado ya su progressDeadlineSeconds antes de que exista.
+  ansible.builtin.command: kubectl -n actaas wait --for=condition=Available deploy/catalogue --timeout=300s
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: false
+  when: not ansible_check_mode

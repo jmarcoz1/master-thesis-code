@@ -1,0 +1,58 @@
+---
+# PVC de la plataforma. El aprovisionador (NFS /pv en la UPV, hostPath y NFS de prueba en Minikube) es un requisito previo.
+# Un PVC no se puede modificar en caliente salvo el tamaño: si hay diferencias en uno existente se informa y no se toca.
+- name: Directorio temporal
+  ansible.builtin.tempfile:
+    state: directory
+  register: actaas_storage_tmp
+  check_mode: false
+  changed_when: false
+
+- name: Generar los PVC
+  ansible.builtin.template:
+    src: pvcs.yaml.j2
+    dest: "{{ actaas_storage_tmp.path }}/pvcs.yaml"
+    mode: "0600"
+  check_mode: false
+  changed_when: false
+
+- name: PVC de la plataforma
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_storage_tmp.path }}/pvcs.yaml"
+    kapply_disruptive: true
+
+- name: Esperar a que shared-home quede ligado
+  ansible.builtin.command: kubectl -n actaas wait --for=jsonpath={.status.phase}=Bound pvc/shared-home --timeout=180s
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+# La clase NFS crea los PV con reclaimPolicy Delete: borrar el PVC borraría el material común de /shared_home.
+# Se fija Retain en el PV ligado (solo ese campo, sin cortes ni recrear nada). Idempotente; en modo comprobación
+# solo informa.
+- name: PV de shared-home con reclaimPolicy Retain
+  ansible.builtin.shell: |
+    set -euo pipefail
+    PV=$(kubectl -n actaas get pvc shared-home -o jsonpath={.spec.volumeName} 2>/dev/null || true)
+    [ -n "$PV" ] || { echo "sin cambios: shared-home aún sin PV ligado"; exit {% if ansible_check_mode %}0{% else %}1{% endif %}; }
+    POL=$(kubectl get pv "$PV" -o jsonpath={.spec.persistentVolumeReclaimPolicy})
+    if [ "$POL" = Retain ]; then echo "sin cambios"; exit 0; fi
+    {% if ansible_check_mode %}echo "cambiaría $PV de $POL a Retain"; exit 0{% else %}kubectl patch pv "$PV" --type=merge -p '{"spec":{"persistentVolumeReclaimPolicy":"Retain"}}' && echo "cambiado"{% endif %}
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_storage_retain
+  changed_when: "'sin cambios' not in actaas_storage_retain.stdout"
+  check_mode: false
+
+- name: Borrar el directorio temporal
+  ansible.builtin.file:
+    path: "{{ actaas_storage_tmp.path }}"
+    state: absent
+  check_mode: false
+  changed_when: false

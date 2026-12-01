@@ -1,0 +1,115 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: openldap-bootstrap
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas}
+spec:
+  ttlSecondsAfterFinished: 600
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: bootstrap
+          image: osixia/openldap:1.5.0
+          envFrom:
+            - secretRef: {name: openldap-credentials}
+          command: ["bash", "-ec"]
+          args:
+            - |
+              set -euo pipefail
+              HOST=openldap.actaas.svc.cluster.local
+              BASE=dc=actaas,dc=local
+              for i in $(seq 1 40); do
+                ldapsearch -x -H ldap://$HOST -D "cn=admin,$BASE" -w "$LDAP_ADMIN_PASSWORD" -b "$BASE" -s base >/dev/null 2>&1 && break
+                sleep 3
+              done
+              # Keycloak bind DN needs read access (osixia default ACL only allows self/admin).
+              ldapmodify -x -H ldap://$HOST -D "cn=admin,cn=config" -w "$LDAP_ADMIN_PASSWORD" <<EOR || true
+              dn: olcDatabase={1}mdb,cn=config
+              changetype: modify
+              replace: olcAccess
+              olcAccess: {0}to * by dn.exact=gidNumber=0+uidNumber=0,cn=peercred,cn=external,cn=auth manage by * break
+              olcAccess: {1}to attrs=userPassword,shadowLastChange by self write by dn="cn=admin,$BASE" write by anonymous auth by * none
+              olcAccess: {2}to * by self read by dn="cn=admin,$BASE" write by dn.exact="cn=keycloak,$BASE" read by * none
+              EOR
+              add() { ldapadd -x -H ldap://$HOST -D "cn=admin,$BASE" -w "$LDAP_ADMIN_PASSWORD" || true; }
+              add <<EOR
+              dn: cn=keycloak,$BASE
+              objectClass: organizationalRole
+              objectClass: simpleSecurityObject
+              cn: keycloak
+              userPassword: $LDAP_BIND_PASSWORD
+              EOR
+              add <<EOR
+              dn: ou=upvnet,$BASE
+              objectClass: organizationalUnit
+              ou: upvnet
+              EOR
+              add <<EOR
+              dn: ou=alumno,$BASE
+              objectClass: organizationalUnit
+              ou: alumno
+              EOR
+              add <<EOR
+              dn: ou=groups,$BASE
+              objectClass: organizationalUnit
+              ou: groups
+              EOR
+              add <<EOR
+              dn: uid=alumno1,ou=alumno,$BASE
+              objectClass: inetOrgPerson
+              uid: alumno1
+              cn: Alumno Uno
+              sn: Uno
+              mail: alumno1@actaas.local
+              userPassword: $ALUMNO1_PASSWORD
+              EOR
+              add <<EOR
+              dn: uid=alumno2,ou=alumno,$BASE
+              objectClass: inetOrgPerson
+              uid: alumno2
+              cn: Alumno Dos
+              sn: Dos
+              mail: alumno2@actaas.local
+              userPassword: $ALUMNO2_PASSWORD
+              EOR
+              # alumno3 (27-11-2026): lo usan las pruebas de exam-ci (p1face-alumno3, fibonacci-alumno3). Solo se crea si
+              # el Secret trae ALUMNO3_PASSWORD (los Secrets anteriores no la tienen y el Job no debe fallar por ello).
+              if [ -n "${ALUMNO3_PASSWORD:-}" ]; then
+              add <<EOR
+              dn: uid=alumno3,ou=alumno,$BASE
+              objectClass: inetOrgPerson
+              uid: alumno3
+              cn: Alumno Tres
+              sn: Tres
+              mail: alumno3@actaas.local
+              userPassword: $ALUMNO3_PASSWORD
+              EOR
+              else
+                echo "ALUMNO3_PASSWORD ausente: alumno3 no se crea"
+              fi
+              add <<EOR
+              dn: uid=profesor1,ou=upvnet,$BASE
+              objectClass: inetOrgPerson
+              uid: profesor1
+              cn: Profesor Uno
+              sn: Uno
+              mail: profesor1@actaas.local
+              userPassword: $PROFESOR1_PASSWORD
+              EOR
+              add <<EOR
+              dn: cn=keycloak,ou=groups,$BASE
+              objectClass: groupOfNames
+              cn: keycloak
+              member: uid=profesor1,ou=upvnet,$BASE
+              EOR
+              add <<EOR
+              dn: cn=keycloak-alu,ou=groups,$BASE
+              objectClass: groupOfNames
+              cn: keycloak-alu
+              member: uid=alumno1,ou=alumno,$BASE
+              member: uid=alumno2,ou=alumno,$BASE
+              EOR
+              echo BOOTSTRAP_DONE

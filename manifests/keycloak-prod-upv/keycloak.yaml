@@ -1,0 +1,150 @@
+# Render de ansible/roles/actaas_core/templates/keycloak.yaml.j2 para la UPV (actaas_public_host=158.42.104.51).
+# Generado por Ansible (actaas_core): Keycloak en modo producción (kc.sh start) detrás de actaas-edge.
+# Historia: core-persist/keycloak.yaml (start-dev) con KC_HOSTNAME_URL HTTPS (https-upv/50) y Service ClusterIP
+# (hardening close-http); modo producción preparado el 27-11-2026.
+# Invariante: KC_HOSTNAME_URL fija el emisor https://<host>:31443/realms/actaas. Si cambia, dejan de validar el
+# apiserver (--authentication-config) y los 8 clientes OIDC.
+# TLS: lo termina actaas-edge (31443). Dentro del clúster Keycloak sirve HTTP en 8080 porque Jenkins, Grafana y
+# Guacamole usan el canal interno http://keycloak-service:8080 (KC_HOSTNAME_STRICT_BACKCHANNEL=false) y la política
+# web-apps-from-platform solo admite 8080 desde el borde, el catálogo, monitoring, Guacamole y Jenkins.
+# Una réplica con caché local: las sesiones viven en memoria, como en modo desarrollo; varias réplicas exigirían
+# caché ispn con DNS_PING (Service sin IP, puerto 7800 y su política de red) y memoria que vnode-1 no tiene.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels:
+    app: keycloak
+    app.kubernetes.io/part-of: actaas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: keycloak
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: keycloak
+        app.kubernetes.io/part-of: actaas
+    spec:
+      initContainers:
+      - name: writable-data
+        image: busybox:1.36
+        command:
+        - sh
+        - -ec
+        - chown 1000:1000 /data; mkdir -p /data/transaction-logs; chown -R 1000:1000
+          /data/transaction-logs
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      containers:
+      - name: keycloak
+        # Misma imagen que la de modo desarrollo, fijada por digest. kc.sh start reconstruye la configuración
+        # (postgres, salud, caché) en el primer arranque de cada contenedor: unos segundos más de arranque.
+        image: quay.io/keycloak/keycloak:24.0.5@sha256:f8ade94c1d0ad2f2fa7734a455fee5392764f402c43ca35e9af6bf63a2541dc9
+        args:
+        - start
+        - --import-realm
+        env:
+        - name: KEYCLOAK_ADMIN
+          value: admin
+        - name: KC_DB
+          value: postgres
+        - name: KC_DB_URL_HOST
+          value: postgres-service
+        - name: KC_DB_URL_DATABASE
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: database
+        - name: KC_DB_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: username
+        - name: KC_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: password
+        - name: KC_HOSTNAME_STRICT
+          value: 'true'
+        - name: KC_HOSTNAME_STRICT_BACKCHANNEL
+          value: 'false'
+        - name: KC_HTTP_ENABLED
+          value: 'true'
+        - name: KC_HEALTH_ENABLED
+          value: 'true'
+        - name: KC_CACHE
+          value: local
+        - name: KEYCLOAK_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: core-admin
+              key: KEYCLOAK_ADMIN_PASSWORD
+        - name: KC_HOSTNAME_URL
+          value: https://158.42.104.51:31443
+        - name: KC_PROXY_HEADERS
+          value: xforwarded
+        - name: JAVA_OPTS_APPEND
+          value: -Xmx256m
+        ports:
+        - containerPort: 8080
+          name: http
+        volumeMounts:
+        - name: data
+          mountPath: /opt/keycloak/data
+        - name: realm
+          mountPath: /opt/keycloak/data/import
+        resources:
+          requests:
+            cpu: 50m
+            memory: 256Mi
+          limits:
+            memory: 768Mi
+        # Keycloak 24 publica /health en el puerto HTTP (8080); el puerto de gestión 9000 llega con la versión 25.
+        startupProbe:
+          httpGet:
+            path: /health/started
+            port: 8080
+          periodSeconds: 5
+          failureThreshold: 60
+        readinessProbe:
+          httpGet:
+            path: /health/ready
+            port: 8080
+          periodSeconds: 10
+          failureThreshold: 3
+        livenessProbe:
+          httpGet:
+            path: /health/live
+            port: 8080
+          periodSeconds: 20
+          timeoutSeconds: 5
+          failureThreshold: 6
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: pvc-keycloak-persist
+      - name: realm
+        configMap:
+          name: keycloak-realm
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-service
+  labels:
+    app: keycloak
+    app.kubernetes.io/part-of: actaas
+spec:
+  type: ClusterIP
+  selector:
+    app: keycloak
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080

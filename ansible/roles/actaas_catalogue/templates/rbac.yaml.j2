@@ -1,0 +1,99 @@
+# Generado por Ansible (actaas_catalogue): ServiceAccount y permisos del catálogo (catalogue-upv/00 sin los objetos
+# de student-alumno1, que el catálogo crea al aprovisionar) y tenancy-upv/10.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: actaas-catalogue
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: actaas-provisioner
+  labels: {app.kubernetes.io/part-of: actaas}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, create, patch, update, delete]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get, list, create, patch, update, delete]
+  - apiGroups: [""]
+    resources: [persistentvolumeclaims]
+    verbs: [get, list, create]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [endpoints]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, create, patch, update, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [workstation-credentials]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [get, create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: actaas-catalogue-provisioner
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: actaas-provisioner}
+subjects:
+  - {kind: ServiceAccount, name: actaas-catalogue, namespace: actaas}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: actaas-tenant-bootstrap
+  labels: {app.kubernetes.io/part-of: actaas}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, create, patch]
+  - apiGroups: [""]
+    resources: [persistentvolumes]
+    verbs: [get, create]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, create, patch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, create]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [actaas-provisioner, actaas-teacher]
+    verbs: [bind]
+---
+# Same role as code/upv/manifests/auth/rbac/roles.yaml; no Secrets or Pod creation.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: actaas-teacher
+  labels: {app.kubernetes.io/part-of: actaas}
+rules:
+  - apiGroups: ["", apps]
+    resources: [pods, services, persistentvolumeclaims, deployments]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: actaas-tenant-bootstrap
+  labels: {app.kubernetes.io/part-of: actaas}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: actaas-tenant-bootstrap}
+subjects:
+  - {kind: ServiceAccount, name: actaas-catalogue, namespace: actaas}

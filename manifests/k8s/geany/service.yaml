@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: geany-service
+  labels:
+    app: geany
+    app.kubernetes.io/part-of: actaas
+spec:
+  type: ClusterIP
+  selector:
+    app: geany
+  ports:
+    - name: vnc
+      port: 5901
+      targetPort: 5901

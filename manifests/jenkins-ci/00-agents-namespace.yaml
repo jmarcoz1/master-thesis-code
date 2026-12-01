@@ -1,0 +1,11 @@
+# Namespace where the Kubernetes plugin launches ephemeral Jenkins build agents.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: jenkins-agents
+  labels:
+    app.kubernetes.io/part-of: actaas
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

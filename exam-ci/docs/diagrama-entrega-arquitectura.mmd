@@ -1,0 +1,32 @@
+flowchart TB
+  AL["Alumno (VPN UPV)<br/>git HTTPS y navegador"]
+  PR["Profesor (VPN UPV)<br/>navegador"]
+  ES["Estación del alumno<br/>ns student-&lt;alumno&gt;"]
+  EDGE["actaas-edge · ns actaas<br/>nginx TLS, CA interna<br/>31443 Keycloak · 31444 Jenkins<br/>31445 Grafana · 31447 Gitea"]
+  KC["Keycloak · ns default<br/>realm actaas<br/>clientes jenkins y gitea"]
+  LDAP["OpenLDAP · ns actaas<br/>ou=alumno · ou=upvnet"]
+  GT["Gitea 1.27.3 · ns git<br/>org examenes<br/>fibonacci-&lt;alumno&gt;"]
+  JK["Jenkins · ns default<br/>jobs exam-entrega-&lt;alumno&gt;<br/>Generic Webhook Trigger"]
+  POD["Pod efímero<br/>ns jenkins-agents<br/>jnlp + python 3.12"]
+  CAT["Catálogo ACTaaS · ns actaas<br/>imagen vscode con git"]
+  PG["Pushgateway<br/>ns monitoring"]
+  PROM["Prometheus"]
+  GF["Grafana<br/>actaas-exam-fibonacci"]
+  AL -->|HTTPS| EDGE
+  PR -->|HTTPS| EDGE
+  ES -->|"HTTP :3000<br/>interno"| GT
+  EDGE -->|":3000"| GT
+  EDGE -->|":8080"| JK
+  EDGE --> KC
+  EDGE --> GF
+  CAT -->|"crea estación y<br/>actaas-gitea-egress"| ES
+  CAT -->|"API :3000: cuenta<br/>y repositorio"| GT
+  GT -->|"bind :389"| LDAP
+  KC -->|federación| LDAP
+  GT -.->|"OIDC (SSO)"| KC
+  JK -.->|"OIDC"| KC
+  GT ==>|"webhook: push a entrega"| JK
+  JK ==>|"crea pod"| POD
+  POD -->|"clona (gitea-ci)"| GT
+  POD ==>|"PUT :9091"| PG
+  PG ==> PROM ==> GF

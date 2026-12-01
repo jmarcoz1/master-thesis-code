@@ -1,0 +1,60 @@
+dn: dc=actaas,dc=local
+objectClass: domain
+dc: actaas
+
+dn: cn=keycloak,dc=actaas,dc=local
+objectClass: organizationalRole
+objectClass: simpleSecurityObject
+cn: keycloak
+description: Read-only Keycloak federation bind account
+userPassword: ${LDAP_BIND_HASH}
+
+dn: ou=upvnet,dc=actaas,dc=local
+objectClass: organizationalUnit
+ou: upvnet
+
+dn: ou=alumno,dc=actaas,dc=local
+objectClass: organizationalUnit
+ou: alumno
+
+dn: ou=groups,dc=actaas,dc=local
+objectClass: organizationalUnit
+ou: groups
+
+dn: uid=alumno1,ou=alumno,dc=actaas,dc=local
+objectClass: inetOrgPerson
+uid: alumno1
+cn: Alumno Uno
+sn: Uno
+givenName: Alumno
+mail: alumno1@actaas.local
+userPassword: ${ALUMNO1_HASH}
+
+dn: uid=alumno2,ou=alumno,dc=actaas,dc=local
+objectClass: inetOrgPerson
+uid: alumno2
+cn: Alumno Dos
+sn: Dos
+givenName: Alumno
+mail: alumno2@actaas.local
+userPassword: ${ALUMNO2_HASH}
+
+dn: uid=profesor1,ou=upvnet,dc=actaas,dc=local
+objectClass: inetOrgPerson
+uid: profesor1
+cn: Profesor Uno
+sn: Uno
+givenName: Profesor
+mail: profesor1@actaas.local
+userPassword: ${PROFESOR1_HASH}
+
+dn: cn=keycloak,ou=groups,dc=actaas,dc=local
+objectClass: groupOfNames
+cn: keycloak
+member: uid=profesor1,ou=upvnet,dc=actaas,dc=local
+
+dn: cn=keycloak-alu,ou=groups,dc=actaas,dc=local
+objectClass: groupOfNames
+cn: keycloak-alu
+member: uid=alumno1,ou=alumno,dc=actaas,dc=local
+member: uid=alumno2,ou=alumno,dc=actaas,dc=local

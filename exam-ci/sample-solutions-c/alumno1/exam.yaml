@@ -1,0 +1,6 @@
+# Metadatos del examen de C (práctica P1 Face de grycap/ACTaaS). El alumno solo debe cambiar "student".
+exam: p1face
+student: alumno1
+language: c
+# Ejercicios corregidos: src/exerciseN.c con las pruebas oficiales P1/Face/unittests (imagen del corrector de C).
+exercises: 1 2 3 4 5

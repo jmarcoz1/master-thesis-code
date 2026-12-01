@@ -1,0 +1,33 @@
+# Exporta al espacio del alumno el MISMO directorio NFS de actaas/shared-home
+# (pvc-066a3d19-1a3f-43d5-b2de-0d44b42441bf). PV estatico con Retain: borrar el
+# PVC nunca borra datos. volumeHandle distinto para no colisionar con el PV original.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: actaas-shared-student-alumno1
+  labels: {app.kubernetes.io/part-of: actaas}
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: student-alumno1, name: shared-home}
+  csi:
+    driver: nfs.csi.k8s.io
+    volumeHandle: "kubeserver.localdomain#pv#pvc-066a3d19-1a3f-43d5-b2de-0d44b42441bf#student-alumno1#"
+    volumeAttributes:
+      server: kubeserver.localdomain
+      share: /pv
+      subdir: pvc-066a3d19-1a3f-43d5-b2de-0d44b42441bf
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shared-home
+  namespace: student-alumno1
+  labels: {app.kubernetes.io/part-of: actaas}
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: actaas-shared-student-alumno1
+  resources: {requests: {storage: 1Gi}}

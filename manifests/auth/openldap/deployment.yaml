@@ -1,0 +1,59 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openldap-data
+  namespace: actaas
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openldap
+  namespace: actaas
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: openldap}
+  template:
+    metadata:
+      labels: {app: openldap}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: openldap
+          image: actaas-openldap:day3
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - secretRef: {name: openldap-credentials}
+          ports:
+            - {name: ldap, containerPort: 389}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/ldap}
+          readinessProbe:
+            exec:
+              command: [bash, -c, 'ldapwhoami -x -H ldap://127.0.0.1 -D "cn=keycloak,dc=actaas,dc=local" -w "$LDAP_BIND_PASSWORD"']
+            initialDelaySeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: openldap-data}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openldap
+  namespace: actaas
+spec:
+  type: ClusterIP
+  selector: {app: openldap}
+  ports:
+    - {name: ldap, port: 389, targetPort: ldap}

@@ -1,0 +1,75 @@
+---
+# Jenkins con agentes efímeros (22-11-2026) y configuración de exam-ci y exam-entrega (23-11-2026).
+# Desde el 23-11 por la tarde: un job exam-entrega-<alumno> por alumno (JCasC) y 06-init-configmap.yaml con el
+# script de arranque que recarga JCasC si algún job quedó fuera del árbol en el arranque.
+- name: Ruta de los ficheros del rol (copia renderizada si preflight la creó)
+  ansible.builtin.set_fact:
+    jenkins_ci_files: "{{ jenkins_ci_files | default(role_path ~ '/files', true) }}"
+
+- name: Namespace jenkins-agents, RBAC y políticas de red de los agentes
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ jenkins_ci_dir }}/{{ item }}"
+    kapply_disruptive: false
+  loop:
+    - 00-agents-namespace.yaml
+    - 01-rbac.yaml
+    - 02-networkpolicies.yaml
+
+- name: Comprobar el Secret del token del webhook (sin leer su valor)
+  ansible.builtin.command: kubectl -n default get secret gitea-webhook -o name
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: jenkins_ci_webhook_secret
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Crear el token del webhook (Secret default/gitea-webhook y CREDENTIALS.local)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    T=$(openssl rand -hex 32)
+    kubectl -n default create secret generic gitea-webhook --from-literal=token="$T" >/dev/null
+    kubectl -n default label secret gitea-webhook app.kubernetes.io/part-of=actaas >/dev/null
+    printf '# Gitea -> Jenkins (webhook exam-entrega), creado %s\nGITEA_WEBHOOK_TOKEN=%s\n' "$(date '+%F %T')" "$T" >> {{ actaas_credentials_file | quote }}
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  no_log: true
+  changed_when: true
+  when:
+    - jenkins_ci_webhook_secret.rc != 0
+    - not ansible_check_mode
+
+- name: Plugins, JCasC, scripts de arranque y Deployment del controlador (reinician Jenkins)
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ jenkins_ci_files }}/{{ item }}"
+    kapply_disruptive: true
+  loop:
+    - 03-plugins-configmap.yaml
+    - 04-casc-configmap.yaml
+    - 06-init-configmap.yaml
+    - 05-deployment.yaml
+
+- name: Reiniciar Jenkins para cargar plugins y JCasC
+  ansible.builtin.command: kubectl -n default rollout restart deploy/jenkins
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: true
+  when:
+    - jenkins_restart | default(false) | bool
+    - actaas_allow_disruptive | bool
+    - not ansible_check_mode
+
+- name: Esperar a Jenkins
+  ansible.builtin.command: kubectl -n default rollout status deploy/jenkins --timeout=600s
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: false
+  when: not ansible_check_mode

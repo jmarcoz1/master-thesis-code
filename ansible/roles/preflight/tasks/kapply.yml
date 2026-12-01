@@ -1,0 +1,48 @@
+---
+# Aplica un manifiesto de forma idempotente.
+#   kapply_file:        ruta del manifiesto
+#   kapply_disruptive:  true si aplicarlo reinicia un servicio (solo se aplica con actaas_allow_disruptive)
+#   kapply_no_log:      true si el manifiesto contiene secretos (oculta diff y salida)
+# Primero kubectl diff (dry run del servidor, no persiste nada; también en --check). Solo se aplica si hay
+# diferencias, fuera de --check y, si es disruptivo, con actaas_allow_disruptive=true.
+- name: "Diferencias: {{ kapply_file | basename }}"
+  ansible.builtin.command: kubectl diff -f {{ kapply_file | quote }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: kapply_diff
+  # rc 1: hay diferencias. Un namespace que el propio manifiesto crea aún no existe: también es un cambio pendiente.
+  changed_when: kapply_diff.rc == 1 or kapply_new_ns
+  failed_when: kapply_diff.rc > 1 and not kapply_new_ns
+  check_mode: false
+  no_log: "{{ kapply_no_log | default(false) | bool and actaas_no_log | bool }}"
+  vars:
+    kapply_new_ns: "{{ kapply_diff.rc | default(0) > 1 and kapply_diff.stderr is search('NotFound.*namespaces') }}"
+
+- name: "Detalle de las diferencias: {{ kapply_file | basename }}"
+  ansible.builtin.debug:
+    var: kapply_diff.stdout_lines
+  when:
+    - kapply_diff is changed
+    - not (kapply_no_log | default(false) | bool and actaas_no_log | bool)
+
+- name: "Aviso: cambio disruptivo no aplicado en {{ kapply_file | basename }}"
+  ansible.builtin.debug:
+    msg: >-
+      {{ kapply_file | basename }} tiene diferencias y reinicia un servicio. No se aplica porque
+      actaas_allow_disruptive=false. Vuelva a ejecutar con -e actaas_allow_disruptive=true en una ventana acordada.
+  when:
+    - kapply_diff is changed
+    - kapply_disruptive | default(false) | bool
+    - not actaas_allow_disruptive | bool
+
+- name: "Aplicar {{ kapply_file | basename }}"
+  ansible.builtin.command: kubectl apply -f {{ kapply_file | quote }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: kapply_out
+  changed_when: "'configured' in kapply_out.stdout or 'created' in kapply_out.stdout"
+  no_log: "{{ kapply_no_log | default(false) | bool and actaas_no_log | bool }}"
+  when:
+    - kapply_diff is changed
+    - not ansible_check_mode
+    - (not kapply_disruptive | default(false) | bool) or (actaas_allow_disruptive | bool)

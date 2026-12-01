@@ -1,0 +1,126 @@
+# Controlador Jenkins (estado del 23-11-2026). Igual que manifests/jenkins-ci/05-deployment.yaml más
+# GITEA_WEBHOOK_TOKEN en los tres contenedores: `kubectl set env deploy/jenkins --from=secret/gitea-webhook` (paso 4 de
+# exam-ci/jenkins/exam-entrega-casc.yaml) la añadió también a los de inicio. Coincide con el clúster el 27-11.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jenkins
+  namespace: default
+  labels:
+    app: jenkins
+    app.kubernetes.io/part-of: actaas
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: jenkins
+  template:
+    metadata:
+      labels:
+        app: jenkins
+        app.kubernetes.io/part-of: actaas
+    spec:
+      serviceAccountName: jenkins
+      securityContext:
+        fsGroup: 1000
+      initContainers:
+      - name: chown-home
+        image: busybox:1.36
+        env:
+        - name: GITEA_WEBHOOK_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gitea-webhook
+              key: token
+        command:
+        - sh
+        - -c
+        - chown -R 1000:1000 /var/jenkins_home; rm -f /var/jenkins_home/init.groovy.d/01-users.groovy
+        volumeMounts:
+        - name: data
+          mountPath: /var/jenkins_home
+      - name: plugins
+        image: jenkins/jenkins:lts-jdk17@sha256:cce1eeb79902722f3cf7a8831c41e95c39f4a42b9a2981959630cc66539b3c2d
+        env:
+        - name: GITEA_WEBHOOK_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gitea-webhook
+              key: token
+        command:
+        - sh
+        - -c
+        - 'jenkins-plugin-cli --plugin-download-directory /var/jenkins_home/plugins --plugin-file /var/jenkins_plugins/plugins.txt || { echo "WARN: plugin sync failed, starting with the plugins already
+          on the volume"; true; }'
+        volumeMounts:
+        - name: data
+          mountPath: /var/jenkins_home
+        - name: plugins
+          mountPath: /var/jenkins_plugins
+      containers:
+      - name: jenkins
+        image: jenkins/jenkins:lts-jdk17@sha256:cce1eeb79902722f3cf7a8831c41e95c39f4a42b9a2981959630cc66539b3c2d
+        env:
+        - name: JAVA_OPTS
+          value: -Djenkins.install.runSetupWizard=false -Xmx768m
+        - name: CASC_JENKINS_CONFIG
+          value: /var/jenkins_casc/jenkins.yaml
+        - name: JENKINS_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: core-admin
+              key: JENKINS_ADMIN_PASSWORD
+        - name: JENKINS_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: core-admin
+              key: JENKINS_CLIENT_SECRET
+        - name: GITEA_CI_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: gitea-ci
+              key: password
+              optional: true
+        - name: GITEA_WEBHOOK_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: gitea-webhook
+              key: token
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        readinessProbe:
+          httpGet:
+            path: /login
+            port: 8080
+          initialDelaySeconds: 40
+          periodSeconds: 15
+        resources:
+          requests:
+            cpu: 100m
+            memory: 768Mi
+          limits:
+            memory: 1536Mi
+        volumeMounts:
+        - name: data
+          mountPath: /var/jenkins_home
+        - name: init-groovy
+          mountPath: /usr/share/jenkins/ref/init.groovy.d
+        - name: casc
+          mountPath: /var/jenkins_casc
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: pvc-jenkins-persist
+      - name: init-groovy
+        configMap:
+          name: jenkins-init
+      - name: casc
+        configMap:
+          name: jenkins-casc
+      - name: plugins
+        configMap:
+          name: jenkins-plugins

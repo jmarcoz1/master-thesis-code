@@ -1,0 +1,6 @@
+--- a/services/kubernetes.py
++++ b/services/kubernetes.py
+@@ storage PVC creation (ensure_storage)
+-                "spec": {"accessModes": ["ReadWriteMany"], "storageClassName": "nfs",
++                "spec": {"accessModes": ["ReadWriteMany"], "storageClassName": "managed-nfs-storage",
+                          "resources": {"requests": {"storage": "1Gi"}}}}

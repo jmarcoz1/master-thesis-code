@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-{{ .Values.podName }}-bluej
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: kubeapps-workstation}
+  annotations:
+    helm.sh/resource-policy: keep  # el home sobrevive al desinstalar, como en el catálogo
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: {{ .Values.storage.storageClass }}
+  resources: {requests: {storage: {{ .Values.storage.size }}}}

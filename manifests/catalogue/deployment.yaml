@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalogue
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: catalogue}
+  template:
+    metadata:
+      labels: {app: catalogue, app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+    spec:
+      serviceAccountName: actaas-catalogue
+      securityContext: {fsGroup: 65532}
+      containers:
+        - name: catalogue
+          image: actaas-catalogue:day7
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: PROMETHEUS_MULTIPROC_DIR, value: /metrics}
+            - {name: KEYCLOAK_ISSUER, value: "https://actaas.127.0.0.1.nip.io:8443/realms/actaas"}
+            - {name: CATALOGUE_ORIGIN, value: "https://actaas.127.0.0.1.nip.io:8443"}
+            - {name: USER_NAMESPACES, value: '{"alumno1":"student-alumno1"}'}
+            - {name: GUACAMOLE_API, value: "http://guacamole-service.default.svc.cluster.local:8080/guacamole/api"}
+          envFrom:
+            - secretRef: {name: catalogue-session}
+            - secretRef: {name: guacamole-provisioner}
+          ports:
+            - {name: http, containerPort: 8080}
+          volumeMounts:
+            - {name: metrics, mountPath: /metrics}
+            - {name: ca, mountPath: /ca, readOnly: true}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          resources:
+            requests: {cpu: 50m, memory: 256Mi}
+            limits: {memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: metrics
+          emptyDir: {}
+        - name: ca
+          configMap: {name: actaas-auth-ca}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalogue
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+spec:
+  type: ClusterIP
+  selector: {app: catalogue}
+  ports:
+    - {name: http, port: 8080, targetPort: http}

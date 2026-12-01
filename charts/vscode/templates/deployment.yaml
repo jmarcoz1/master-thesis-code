@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "vscode.name" . }}
+  labels:
+    {{- include "vscode.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/name: vscode
+  template:
+    metadata:
+      labels:
+        {{- include "vscode.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: vscode
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          env:
+            - name: WORKSTATION_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.credentialsSecret | quote }}
+                  key: password
+          ports:
+            - name: rdp
+              containerPort: 3389
+          readinessProbe:
+            tcpSocket:
+              port: rdp
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: home
+              mountPath: {{ .Values.pvc.mountPath | quote }}
+            - name: shared
+              mountPath: {{ .Values.sharedStorage.mountPath | quote }}
+              readOnly: {{ .Values.sharedStorage.readOnly }}
+            - name: shm
+              mountPath: /dev/shm
+      volumes:
+        - name: home
+          persistentVolumeClaim:
+            claimName: {{ default (printf "home-%s" .Values.userName) .Values.pvc.name | quote }}
+        - name: shared
+          persistentVolumeClaim:
+            claimName: {{ required "sharedStorage.existingClaim is required" .Values.sharedStorage.existingClaim | quote }}
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 256Mi

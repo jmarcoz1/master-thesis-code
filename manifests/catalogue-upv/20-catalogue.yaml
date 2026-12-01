@@ -1,0 +1,84 @@
+# Catalogo ACTaaS real (imagen privada importada en containerd de los workers).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: catalogue-upv-env
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+data:
+  # Emisor HTTP provisional hasta disponer de la CA interna y HTTPS.
+  KEYCLOAK_ISSUER: "http://158.42.104.51:31001/realms/actaas"
+  KEYCLOAK_CLIENT_ID: "actaas-web"
+  CATALOGUE_ORIGIN: "http://158.42.104.51"
+  USER_NAMESPACES: '{"alumno1":"student-alumno1"}'
+  # Keep false until an enforcement engine passes real allow/deny tests.
+  # Flannel alone ignores NetworkPolicy. Use tenancy-rollout.py after approval.
+  NETWORK_POLICY_ENFORCED: "false"
+  WORKSTATION_STORAGE_CLASS: "managed-nfs-storage"
+  # Teaching access is derived only from the verified OIDC group teachers.
+  # No per-person roster or course configuration.
+  ACTAAS_NAMESPACE: "actaas"
+  GUACAMOLE_API: "http://guacamole-service.default.svc.cluster.local:8080/guacamole/api"
+  PROMETHEUS_MULTIPROC_DIR: /metrics
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalogue
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: catalogue}
+  template:
+    metadata:
+      labels: {app: catalogue, app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+    spec:
+      serviceAccountName: actaas-catalogue
+      securityContext: {fsGroup: 65532, runAsUser: 65532, runAsGroup: 65532, runAsNonRoot: true}
+      containers:
+        - name: catalogue
+          image: actaas.local/catalogue:upv-20261123@sha256:ce834f994f2f4f666d28a3599fb932a98e38a7c6309448987161911572c4f4d5  # 23-11: + GITEA_TOKEN (Secret catalogue-gitea), ver ansible rol exam_ci_catalogue
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef: {name: catalogue-upv-env}
+          env:
+            - name: CATALOGUE_SESSION_SECRET
+              valueFrom: {secretKeyRef: {name: catalogue-credentials, key: CATALOGUE_SESSION_SECRET}}
+            - name: GUAC_PROVISIONER_USER
+              valueFrom: {secretKeyRef: {name: catalogue-credentials, key: GUAC_ADMIN_USER}}
+            - name: GUAC_PROVISIONER_PASSWORD
+              valueFrom: {secretKeyRef: {name: catalogue-credentials, key: GUAC_ADMIN_PASSWORD}}
+          ports:
+            - {name: http, containerPort: 8080}
+          volumeMounts:
+            - {name: metrics, mountPath: /metrics}
+            - {name: ca, mountPath: /ca, readOnly: true}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 384Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: metrics
+          emptyDir: {}
+        # CA interna de ACTaaS (solo certificado), creada por scripts/apply-auth-ca-actaas.sh.
+        - name: ca
+          configMap: {name: actaas-auth-ca}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalogue
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+spec:
+  type: ClusterIP
+  selector: {app: catalogue}
+  ports:
+    - {name: http, port: 8080, targetPort: http}

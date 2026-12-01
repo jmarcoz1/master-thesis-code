@@ -1,0 +1,35 @@
+# H7: Grafana con SSO de Keycloak (generic_oauth) y URL publica HTTPS.
+# Uso: helm upgrade actaas-monitoring prometheus-community/kube-prometheus-stack \
+#        --version 82.2.0 --reuse-values -f values-sso.yaml   (scripts/hardening-upv.sh grafana)
+# El secreto del cliente grafana esta en el Secret monitoring/grafana-oidc, creado por
+# scripts/keycloak-hardening.py; aqui solo se referencia.
+# Acceso: grupo apps-grafana. Rol Editor para teachers, Viewer para el resto.
+# El login local de admin (Secret grafana-admin) se mantiene como acceso de emergencia.
+grafana:
+  envValueFrom:
+    GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET:
+      secretKeyRef: {name: grafana-oidc, key: client-secret}
+  grafana.ini:
+    server:
+      root_url: https://158.42.104.51:31445/
+    auth:
+      oauth_allow_insecure_email_lookup: false
+    auth.generic_oauth:
+      enabled: true
+      name: Keycloak ACTaaS
+      client_id: grafana
+      scopes: openid profile email
+      use_pkce: true
+      allow_sign_up: true
+      # Navegador: URL publica HTTPS. Backchannel: HTTP interno, como Guacamole y Jenkins.
+      auth_url: https://158.42.104.51:31443/realms/actaas/protocol/openid-connect/auth
+      token_url: http://keycloak-service.default.svc.cluster.local:8080/realms/actaas/protocol/openid-connect/token
+      api_url: http://keycloak-service.default.svc.cluster.local:8080/realms/actaas/protocol/openid-connect/userinfo
+      signout_redirect_url: https://158.42.104.51:31443/realms/actaas/protocol/openid-connect/logout?client_id=grafana&post_logout_redirect_uri=https%3A%2F%2F158.42.104.51%3A31445%2Flogin
+      login_attribute_path: preferred_username
+      name_attribute_path: name
+      email_attribute_path: email
+      groups_attribute_path: groups
+      allowed_groups: apps-grafana
+      role_attribute_path: contains(groups[*], 'teachers') && 'Editor' || 'Viewer'
+      role_attribute_strict: false

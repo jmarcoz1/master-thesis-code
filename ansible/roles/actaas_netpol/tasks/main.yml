@@ -1,0 +1,14 @@
+---
+# Políticas de red de la plataforma (manifests/network-policies). Requieren un motor de NetworkPolicy: kube-router
+# en la UPV (scripts/netpol-engine.sh, requisito previo), calico en la prueba de Minikube.
+- name: Ruta de los ficheros del rol
+  ansible.builtin.set_fact:
+    actaas_netpol_files: "{{ role_path }}/files"
+
+- name: Políticas de red de actaas y default
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_netpol_files }}/{{ item }}"
+  loop: [10-actaas-backends.yaml, 20-default-backends.yaml]

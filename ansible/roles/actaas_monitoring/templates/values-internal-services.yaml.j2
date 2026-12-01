@@ -1,0 +1,13 @@
+# APLICADO el 17 Nov 2026 11:06 (Helm rev 8, OK de Jorge): cierra los NodePorts HTTP 31002 y 31003.
+# Grafana y Prometheus solo internos (Service ClusterIP). Acceso externo:
+#   Grafana    https://158.42.104.51:31445/  (actaas-edge, SSO Keycloak)
+#   Prometheus https://158.42.104.51:31446/  (actaas-edge + oauth2-proxy, grupo apps-grafana)
+# El datasource de Grafana usa el Service interno y no cambia.
+# Uso: scripts/hardening-upv.sh close-http   (junto con los Services HTTP de default)
+# Vuelta atras: helm -n monitoring rollback actaas-monitoring <revision anterior>
+grafana:
+  service:
+    type: ClusterIP
+prometheus:
+  service:
+    type: ClusterIP

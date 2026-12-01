@@ -1,0 +1,50 @@
+# Applied 17 Nov 2026 together with 20-admission-policy.yaml, which limits these
+# cluster-wide verbs to student-* namespaces for the catalogue ServiceAccount.
+# Kubernetes RBAC cannot restrict namespace creation by prefix: runtime validates
+# student-<username>; 20-admission-policy.yaml enforces it again at admission.
+# No cluster-wide workload or secret access is granted here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: actaas-tenant-bootstrap
+  labels: {app.kubernetes.io/part-of: actaas}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, create, patch]
+  - apiGroups: [""]
+    resources: [persistentvolumes]
+    verbs: [get, create]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, create, patch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, create]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [actaas-provisioner, actaas-teacher]
+    verbs: [bind]
+---
+# Same role as code/upv/manifests/auth/rbac/roles.yaml; no Secrets or Pod creation.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: actaas-teacher
+  labels: {app.kubernetes.io/part-of: actaas}
+rules:
+  - apiGroups: ["", apps]
+    resources: [pods, services, persistentvolumeclaims, deployments]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: actaas-tenant-bootstrap
+  labels: {app.kubernetes.io/part-of: actaas}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: actaas-tenant-bootstrap}
+subjects:
+  - {kind: ServiceAccount, name: actaas-catalogue, namespace: actaas}

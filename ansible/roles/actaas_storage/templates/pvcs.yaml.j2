@@ -1,0 +1,27 @@
+# Generado por Ansible (actaas_storage). PVC de la plataforma (estado de la migración de persistencia del 08-11-2026)
+# y volumen compartido actaas/shared-home. Clase: {{ actaas_storage_class }}; compartido: {{ actaas_shared_storage_class }}.
+{% for p in actaas_storage_pvcs %}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ p.name }}
+  namespace: {{ p.ns }}
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: {{ p.component }}, actaas/storage: persist-20261108}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ actaas_storage_class }}
+  resources: {requests: {storage: {{ p.size }}}}
+{% endfor %}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shared-home
+  # Su PV dinámico nace con reclaimPolicy Delete; el despliegue lo cambia a Retain justo después de ligarse.
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, actaas/storage-owner: shared}
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: {{ actaas_shared_storage_class }}
+  resources: {requests: {storage: 1Gi}}

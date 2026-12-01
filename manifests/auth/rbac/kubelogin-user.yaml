@@ -1,0 +1,19 @@
+# Merge into a dedicated teacher/admin kubeconfig after enabling API-server OIDC.
+# Install int128/kubelogin (kubectl oidc-login). The public client uses PKCE;
+# no client secret belongs in kubeconfig. Point --certificate-authority at an
+# exported copy of ConfigMap actaas-auth-ca's ca.crt on the local machine.
+apiVersion: v1
+kind: Config
+users:
+  - name: actaas-oidc
+    user:
+      exec:
+        apiVersion: client.authentication.k8s.io/v1
+        interactiveMode: IfAvailable
+        command: kubectl
+        args:
+          - oidc-login
+          - get-token
+          - --oidc-issuer-url=https://actaas.127.0.0.1.nip.io:8443/realms/actaas
+          - --oidc-client-id=actaas-kubernetes
+          - --certificate-authority=/absolute/path/to/actaas-auth-ca.crt

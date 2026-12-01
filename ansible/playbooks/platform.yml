@@ -1,0 +1,36 @@
+---
+# Plataforma base de ACTaaS sobre un clúster existente (requisitos previos: clúster Kubernetes con kubeconfig, clase de
+# almacenamiento por omisión y NFS para shared-home, motor de NetworkPolicy, LDAP). Sustituye a deploy-upv.sh,
+# https-cutover-upv.sh y hardening-upv.sh con el estado final de cada fase.
+- name: Plataforma ACTaaS (identidad, escritorio remoto, catálogo, monitorización y borde TLS)
+  hosts: control
+  gather_facts: false
+  roles:
+    - role: preflight
+      tags: [always]
+    - role: actaas_secrets
+      tags: [secrets]
+    - role: actaas_storage
+      tags: [storage]
+    - role: actaas_images
+      tags: [images]
+    - role: actaas_pki
+      tags: [pki]
+    - role: actaas_core
+      tags: [core]
+    - role: actaas_catalogue
+      tags: [catalogue]
+    - role: actaas_kubeapps
+      tags: [kubeapps]
+      when: actaas_kubeapps_enabled | default(false) | bool
+    - role: actaas_apiserver_oidc
+      tags: [oidc]
+      when: actaas_apiserver_oidc_enabled | default(false) | bool
+    - role: actaas_edge
+      tags: [edge]
+    - role: actaas_keycloak
+      tags: [keycloak]
+    - role: actaas_monitoring
+      tags: [monitoring]
+    - role: actaas_netpol
+      tags: [netpol]

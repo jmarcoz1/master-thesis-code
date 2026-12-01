@@ -1,0 +1,167 @@
+# PREPARADO, NO APLICADO (fase de preparacion HTTPS, 2026-11-09).
+# Proxy inverso TLS "actaas-edge" en el namespace actaas. Termina HTTPS con el
+# certificado del Secret actaas-edge-tls (CA interna) y reenvia por HTTP interno a
+# los Services existentes. Es aditivo: no modifica Services ni Deployments de default
+# y no cierra los NodePorts HTTP actuales (30000, 31000, 31001, 31002).
+#   31443 -> Keycloak   (keycloak-service.default:8080)
+#   30443 -> Guacamole  (guacamole-service.default:8080)
+#   32443 -> Catalogo   (oauth2-proxy.actaas:4180 -> catalogue.actaas:8080)
+#   31444 -> Jenkins    (opcional, requiere location.url https en CasC)
+#   31445 -> Grafana    (opcional, requiere root_url https)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: actaas-edge-nginx
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: edge-tls}
+data:
+  nginx.conf: |
+    worker_processes 1;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+    events { worker_connections 1024; }
+    http {
+      client_body_temp_path /tmp/client_temp;
+      proxy_temp_path /tmp/proxy_temp;
+      fastcgi_temp_path /tmp/fastcgi_temp;
+      uwsgi_temp_path /tmp/uwsgi_temp;
+      scgi_temp_path /tmp/scgi_temp;
+      # Sin query string en el log: evita registrar codigos de autorizacion OIDC.
+      log_format edge '$remote_addr [$time_local] "$request_method $uri" $status $body_bytes_sent $server_port';
+      access_log /dev/stdout edge;
+      server_tokens off;
+      # Redirecciones relativas: sin esto nginx usa su puerto interno (p. ej. /guacamole -> https://IP:9443/guacamole/).
+      absolute_redirect off;
+      client_max_body_size 64m;
+      # Resolucion diferida: el proxy arranca aunque un upstream (p. ej. oauth2-proxy) aun no exista.
+      resolver kube-dns.kube-system.svc.cluster.local valid=30s ipv6=off;
+      map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+      # Puerto publico (NodePort) por puerto interno. Las cabeceras se definen solo aqui:
+      # un proxy_set_header dentro de location anula TODAS las heredadas (Host incluido).
+      map $server_port $public_port { 8443 31443; 9443 30443; 10443 32443; 11443 31444; 12443 31445; }
+      ssl_certificate     /etc/nginx/tls/tls.crt;
+      ssl_certificate_key /etc/nginx/tls/tls.key;
+      ssl_protocols TLSv1.2 TLSv1.3;
+      ssl_prefer_server_ciphers off;
+      ssl_session_cache shared:SSL:1m;
+      proxy_http_version 1.1;
+      proxy_set_header Host $http_host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto https;
+      proxy_set_header X-Forwarded-Host $http_host;
+      proxy_set_header X-Forwarded-Port $public_port;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $connection_upgrade;
+      proxy_buffer_size 16k;
+      proxy_buffers 8 16k;
+      proxy_busy_buffers_size 32k;
+
+      server {   # Keycloak (emisor https://158.42.104.51:31443/realms/actaas)
+        listen 8443 ssl;
+        set $kc http://keycloak-service.default.svc.cluster.local:8080;
+        location / {
+          proxy_pass $kc;
+        }
+      }
+      server {   # Guacamole (WebSocket del tunel incluido)
+        listen 9443 ssl;
+        set $guac http://guacamole-service.default.svc.cluster.local:8080;
+        location = / { return 302 /guacamole/; }
+        location /guacamole/ {
+          proxy_buffering off;
+          proxy_read_timeout 3600s;
+          proxy_send_timeout 3600s;
+          proxy_pass $guac;
+        }
+      }
+      server {   # Catalogo detras de oauth2-proxy
+        listen 10443 ssl;
+        set $o2p http://oauth2-proxy.actaas.svc.cluster.local:4180;
+        location / {
+          proxy_pass $o2p;
+        }
+      }
+      server {   # Jenkins (opcional)
+        listen 11443 ssl;
+        set $jk http://jenkins-service.default.svc.cluster.local:8080;
+        location / {
+          proxy_pass $jk;
+        }
+      }
+      server {   # Grafana (opcional)
+        listen 12443 ssl;
+        set $gf http://actaas-monitoring-grafana.monitoring.svc.cluster.local:80;
+        location / {
+          proxy_pass $gf;
+        }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: actaas-edge
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: edge-tls}
+spec:
+  replicas: 1
+  strategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector:
+    matchLabels: {app: actaas-edge}
+  template:
+    metadata:
+      labels: {app: actaas-edge, app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: edge-tls}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 101, runAsGroup: 101, fsGroup: 101, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: nginx
+          image: docker.io/nginxinc/nginx-unprivileged:1.27-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: keycloak, containerPort: 8443}
+            - {name: guacamole, containerPort: 9443}
+            - {name: catalogue, containerPort: 10443}
+            - {name: jenkins, containerPort: 11443}
+            - {name: grafana, containerPort: 12443}
+          volumeMounts:
+            - {name: conf, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf, readOnly: true}
+            - {name: tls, mountPath: /etc/nginx/tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe:
+            tcpSocket: {port: keycloak}
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: {port: keycloak}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: conf
+          configMap: {name: actaas-edge-nginx}
+        - name: tls
+          secret: {secretName: actaas-edge-tls, defaultMode: 0440}  # legible por fsGroup 101 (nginx)
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: actaas-edge
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: edge-tls}
+spec:
+  type: NodePort
+  selector: {app: actaas-edge}
+  ports:
+    - {name: keycloak, port: 31443, targetPort: keycloak, nodePort: 31443}
+    - {name: guacamole, port: 30443, targetPort: guacamole, nodePort: 30443}
+    - {name: catalogue, port: 32443, targetPort: catalogue, nodePort: 32443}
+    - {name: jenkins, port: 31444, targetPort: jenkins, nodePort: 31444}
+    - {name: grafana, port: 31445, targetPort: grafana, nodePort: 31445}

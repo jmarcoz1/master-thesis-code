@@ -1,0 +1,52 @@
+---
+# Entrega por rama (23-11-2026): red, publicación en el borde, cuentas LDAP, colaboradores y webhook.
+- name: Políticas de red de la entrega (borde a Gitea, Gitea a OpenLDAP y a Jenkins)
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ exam_ci_dir }}/manifests/50-entrega-networkpolicies.yaml"
+    kapply_disruptive: false
+
+- name: Leer la configuración del proxy de borde (solo lectura)
+  ansible.builtin.command:
+    argv: [kubectl, -n, actaas, get, cm, actaas-edge-nginx, -o, 'jsonpath={.data.nginx\.conf}']
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: exam_ci_edge_conf
+  changed_when: false
+  check_mode: false
+
+- name: Leer los puertos del Service actaas-edge (solo lectura)
+  ansible.builtin.command: kubectl -n actaas get svc actaas-edge -o jsonpath={.spec.ports[*].name}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: exam_ci_edge_ports
+  changed_when: false
+  check_mode: false
+
+- name: Estado de la publicación de Gitea
+  ansible.builtin.debug:
+    msg: >-
+      Gitea en 31447: nginx={{ 'listen 14443' in exam_ci_edge_conf.stdout }},
+      Service={{ 'gitea' in exam_ci_edge_ports.stdout.split() }}
+
+- name: Publicar Gitea en actaas-edge (14443 a NodePort 31447; reinicio gradual del proxy)
+  ansible.builtin.command: bash {{ (exam_ci_dir ~ '/scripts/setup-entrega-edge.sh') | quote }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: true
+  when:
+    - ('listen 14443' not in exam_ci_edge_conf.stdout) or ('gitea' not in exam_ci_edge_ports.stdout.split())
+    - actaas_allow_disruptive | bool
+    - not ansible_check_mode
+
+- name: Origen LDAP, cuentas de alumno, colaboradores y webhook de la organización (idempotente)
+  ansible.builtin.command: bash {{ (exam_ci_dir ~ '/scripts/setup-entrega-gitea.sh') | quote }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+    STUDENTS: "{{ exam_ci_students | join(' ') }}"
+  register: exam_ci_entrega_setup
+  changed_when: "'creado' in exam_ci_entrega_setup.stdout or 'HTTP 201' in exam_ci_entrega_setup.stdout"
+  when: not ansible_check_mode
+  tags: [students]

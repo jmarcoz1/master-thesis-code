@@ -1,0 +1,18 @@
+# Generado por Ansible (actaas_core): Service de Jenkins (jenkins-upv-persist.yaml) en ClusterIP tras close-http.
+# El controlador (Deployment, plugins, JCasC) lo gestiona el rol jenkins_ci.
+apiVersion: v1
+kind: Service
+metadata:
+  name: jenkins-service
+  namespace: default
+  labels:
+    app: jenkins
+    app.kubernetes.io/part-of: actaas
+spec:
+  type: ClusterIP
+  selector:
+    app: jenkins
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

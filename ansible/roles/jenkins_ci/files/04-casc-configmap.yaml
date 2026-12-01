@@ -1,0 +1,294 @@
+# Estado vivo del 23-11-2026 (tarde): jobs exam-entrega-ALUMNO por alumno, exam-entrega solo profesorado como respaldo, generic-webhook-trigger, projectMatrix. Sin secretos: solo referencias ${VAR}.
+apiVersion: v1
+data:
+  jenkins.yaml: |
+    jenkins:
+      systemMessage: "ACTaaS Jenkins. Login via Keycloak realm actaas. Builds run in ephemeral pods (namespace jenkins-agents)."
+      numExecutors: 0
+      mode: EXCLUSIVE
+      slaveAgentPort: -1
+      securityRealm:
+        oic:
+          clientId: "jenkins"
+          clientSecret: "${JENKINS_CLIENT_SECRET}"
+          userNameField: "preferred_username"
+          groupsFieldName: "groups"
+          fullNameFieldName: "name"
+          emailFieldName: "email"
+          disableSslVerification: false
+          logoutFromOpenidProvider: false
+          rootURLFromRequest: true
+          serverConfiguration:
+            manual:
+              authorizationServerUrl: "https://158.42.104.51:31443/realms/actaas/protocol/openid-connect/auth"
+              tokenServerUrl: "http://keycloak-service:8080/realms/actaas/protocol/openid-connect/token"
+              userInfoServerUrl: "http://keycloak-service:8080/realms/actaas/protocol/openid-connect/userinfo"
+              jwksServerUrl: "http://keycloak-service:8080/realms/actaas/protocol/openid-connect/certs"
+              endSessionUrl: "https://158.42.104.51:31443/realms/actaas/protocol/openid-connect/logout"
+              issuer: "https://158.42.104.51:31443/realms/actaas"
+              scopes: "openid profile email"
+              tokenAuthMethod: "client_secret_post"
+          properties:
+            - escapeHatch:
+                username: "admin"
+                secret: "${JENKINS_ADMIN_PASSWORD}"
+                group: "admin"
+      authorizationStrategy:
+        projectMatrix:
+          permissions:
+            - "USER:Overall/Administer:admin"
+            - "GROUP:Overall/Administer:profesor"
+            - "GROUP:Overall/Read:apps-jenkins"
+            - "GROUP:Job/Read:apps-jenkins"
+            - "GROUP:Job/Build:apps-jenkins"
+            # Alumnos: solo pueden entrar; la lectura del job exam-entrega se concede en el propio job.
+            - "GROUP:Overall/Read:alumno"
+      clouds:
+        - kubernetes:
+            name: "kubernetes"
+            namespace: "jenkins-agents"
+            jenkinsUrl: "http://jenkins-service.default.svc.cluster.local:8080/"
+            webSocket: true
+            skipTlsVerify: false
+            containerCapStr: "4"
+            maxRequestsPerHostStr: "32"
+            connectTimeout: 10
+            readTimeout: 20
+            podRetention: "never"
+            templates:
+              - name: "k8s-agent"
+                label: "k8s-agent"
+                namespace: "jenkins-agents"
+                nodeUsageMode: EXCLUSIVE
+                instanceCap: 4
+                idleMinutes: 0
+                podRetention: "never"
+                yaml: |
+                  apiVersion: v1
+                  kind: Pod
+                  metadata:
+                    labels:
+                      app.kubernetes.io/part-of: actaas
+                      app.kubernetes.io/component: jenkins-agent
+                  spec:
+                    automountServiceAccountToken: false
+                    securityContext:
+                      runAsNonRoot: true
+                      runAsUser: 1000
+                      runAsGroup: 1000
+                      fsGroup: 1000
+                      seccompProfile:
+                        type: RuntimeDefault
+                    containers:
+                      - name: jnlp
+                        resources:
+                          requests:
+                            cpu: 250m
+                            memory: 256Mi
+                          limits:
+                            cpu: 500m
+                            memory: 512Mi
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          capabilities:
+                            drop: ["ALL"]
+    credentials:
+      system:
+        domainCredentials:
+          - credentials:
+              - usernamePassword:
+                  scope: GLOBAL
+                  id: "gitea-ci"
+                  username: "jenkins-ci"
+                  password: "${GITEA_CI_PASSWORD}"
+                  description: "Gitea interno: lectura de los repositorios de examen (org examenes)"
+              - string:
+                  scope: GLOBAL
+                  id: "gitea-webhook-token"
+                  secret: "${GITEA_WEBHOOK_TOKEN}"
+                  description: "Token del webhook de Gitea (Generic Webhook Trigger, job exam-entrega)"
+    unclassified:
+      location:
+        url: "https://158.42.104.51:31444/"
+    jobs:
+      - script: |
+          pipelineJob('actaas-demo') {
+            description('Demo pipeline of ACTaaS: runs in an ephemeral agent pod (label k8s-agent, namespace jenkins-agents).')
+            logRotator { numToKeep(20) }
+            definition {
+              cps {
+                sandbox(true)
+                script('''\
+          node('k8s-agent') {
+            stage('Agent') {
+              sh 'echo "Agent pod: $(hostname)"; id; uname -srm; java -version 2>&1 | head -1'
+            }
+            stage('Checkout') {
+              git url: 'https://github.com/jenkins-docs/simple-java-maven-app.git', branch: 'master'
+              sh 'git log -1 --oneline; ls'
+            }
+            stage('Build') {
+              sh 'echo "Entries in repo: $(ls -A | wc -l)"; echo "ACTaaS demo build OK"'
+            }
+          }
+          '''.stripIndent())
+              }
+            }
+          }
+      - script: |
+          pipelineJob('exam-fibonacci') {
+            description('Corrección automática del examen de Fibonacci: clona el repositorio de cada alumno desde Gitea, ejecuta las pruebas oficiales y publica la nota en Prometheus/Grafana.')
+            parameters {
+              stringParam('EXAM', 'fibonacci', 'Identificador del examen (repositorio examenes/exam-EXAM-template)')
+              stringParam('STUDENTS', 'alumno1 alumno2 alumno3', 'Alumnos a corregir separados por espacios (repositorio examenes/EXAM-ALUMNO)')
+            }
+            logRotator { numToKeep(30) }
+            definition {
+              cpsScm {
+                scm {
+                  git {
+                    remote {
+                      url('http://gitea-http.git.svc.cluster.local:3000/examenes/actaas-exam-ci.git')
+                      credentials('gitea-ci')
+                    }
+                    branch('*/main')
+                  }
+                }
+                scriptPath('Jenkinsfile')
+                lightweight(true)
+              }
+            }
+          }
+      - script: |
+          // Entrega por rama con un job por alumno (23-11-2026). Cada alumno solo ve su job exam-entrega-ALUMNO.
+          // Alumnos: lista fija más los que tienen repositorio EXAMEN-ALUMNO en la organización examenes de Gitea
+          // (EXAMEN es un examen con plantilla exam-EXAMEN-template). Si Gitea no responde, se usa solo la lista fija.
+          def fixedStudents = ['alumno1', 'alumno2']
+          def found = [] as Set
+          try {
+            def auth = ('jenkins-ci:' + System.getenv('GITEA_CI_PASSWORD')).getBytes('UTF-8').encodeBase64().toString()
+            def names = []
+            for (int page = 1; page <= 20; page++) {
+              def c = new URL('http://gitea-http.git.svc.cluster.local:3000/api/v1/orgs/examenes/repos?limit=50&page=' + page).openConnection()
+              c.setRequestProperty('Authorization', 'Basic ' + auth)
+              c.setConnectTimeout(5000)
+              c.setReadTimeout(10000)
+              def batch = new groovy.json.JsonSlurper().parse(c.getInputStream())
+              if (!batch) { break }
+              names.addAll(batch.collect { it.name })
+            }
+            def exams = names.findAll { it ==~ /exam-[a-z0-9]+-template/ }.collect { it.substring(5, it.length() - 9) }
+            names.each { n ->
+              def m = (n =~ /^([a-z0-9]+)-([a-z][a-z0-9-]*)$/)
+              if (!n.startsWith('exam-') && m.matches() && exams.contains(m.group(1))) { found << m.group(2) }
+            }
+          } catch (Exception e) {
+            println('exam-entrega: sin lista de Gitea, solo la lista fija: ' + e.getClass().getName())
+          }
+          def students = (fixedStudents + (found as List)).unique().findAll { it ==~ /[a-z][a-z0-9-]{0,39}/ && !it.endsWith('-') }.sort()
+
+          students.each { s ->
+            pipelineJob('exam-entrega-' + s) {
+              description('Entregas de ' + s + ': un push a la rama entrega de examenes/EXAMEN-' + s + ' en Gitea lanza este job por webhook y corrige solo a ' + s + ' con las pruebas oficiales. Solo ' + s + ' y el profesorado ven estos builds.')
+              parameters {
+                stringParam('EXAM', 'fibonacci', 'Examen (lo fija el webhook a partir del nombre del repositorio)')
+                stringParam('STUDENTS', s, 'Alumno de este job (fijo)')
+                stringParam('BRANCH', 'entrega', 'Rama que se corrige')
+              }
+              logRotator { numToKeep(50) }
+              authorization {
+                // Solo el propio alumno lee este job; sin Build, Configure ni Workspace.
+                permission('USER:hudson.model.Item.Read:' + s)
+              }
+              properties {
+                pipelineTriggers {
+                  triggers {
+                    genericTrigger {
+                      genericVariables {
+                        genericVariable { key('REF'); value('$.ref') }
+                        genericVariable { key('REPO_FULL'); value('$.repository.full_name') }
+                        genericVariable { key('EXAM'); value('$.repository.name'); regexpFilter('-.*$') }
+                      }
+                      tokenCredentialId('gitea-webhook-token')
+                      causeString('Entrega por push en $REPO_FULL')
+                      printContributedVariables(false)
+                      printPostContent(false)
+                      silentResponse(false)
+                      shouldNotFlatten(false)
+                      regexpFilterText('$REF $REPO_FULL')
+                      regexpFilterExpression('^refs/heads/entrega examenes/[a-z0-9]+-' + s + '$')
+                    }
+                  }
+                }
+              }
+              definition {
+                cpsScm {
+                  scm {
+                    git {
+                      remote {
+                        url('http://gitea-http.git.svc.cluster.local:3000/examenes/actaas-exam-ci.git')
+                        credentials('gitea-ci')
+                      }
+                      branch('*/main')
+                    }
+                  }
+                  scriptPath('Jenkinsfile')
+                  lightweight(true)
+                }
+              }
+            }
+          }
+
+          // exam-entrega: solo profesorado. Recoge las entregas de alumnos que aún no tienen job propio
+          // (alta posterior a la última carga de JCasC) para que ninguna entrega se pierda.
+          def known = students.join('|')
+          pipelineJob('exam-entrega') {
+            description('Solo profesorado. Recoge las entregas por push de alumnos sin job exam-entrega-ALUMNO propio (alta posterior a la última recarga de la configuración). Los builds del 23-11-2026 por la mañana (1 y 2) son anteriores a los jobs por alumno.')
+            parameters {
+              stringParam('EXAM', 'fibonacci', 'Examen (lo fija el webhook a partir del nombre del repositorio)')
+              stringParam('STUDENTS', '', 'Alumno (lo fija el webhook a partir del nombre del repositorio EXAMEN-ALUMNO)')
+              stringParam('BRANCH', 'entrega', 'Rama que se corrige')
+            }
+            logRotator { numToKeep(100) }
+            properties {
+              pipelineTriggers {
+                triggers {
+                  genericTrigger {
+                    genericVariables {
+                      genericVariable { key('REF'); value('$.ref') }
+                      genericVariable { key('REPO_FULL'); value('$.repository.full_name') }
+                      genericVariable { key('EXAM'); value('$.repository.name'); regexpFilter('-.*$') }
+                      genericVariable { key('STUDENTS'); value('$.repository.name'); regexpFilter('^[a-z0-9]+-') }
+                    }
+                    tokenCredentialId('gitea-webhook-token')
+                    causeString('Entrega por push en $REPO_FULL (alumno sin job propio)')
+                    printContributedVariables(false)
+                    printPostContent(false)
+                    silentResponse(false)
+                    shouldNotFlatten(false)
+                    regexpFilterText('$REF $REPO_FULL')
+                    regexpFilterExpression('^refs/heads/entrega examenes/[a-z0-9]+-(?!(' + known + ')$)[a-z0-9-]+$')
+                  }
+                }
+              }
+            }
+            definition {
+              cpsScm {
+                scm {
+                  git {
+                    remote {
+                      url('http://gitea-http.git.svc.cluster.local:3000/examenes/actaas-exam-ci.git')
+                      credentials('gitea-ci')
+                    }
+                    branch('*/main')
+                  }
+                }
+                scriptPath('Jenkinsfile')
+                lightweight(true)
+              }
+            }
+          }
+kind: ConfigMap
+metadata:
+  name: jenkins-casc
+  namespace: default

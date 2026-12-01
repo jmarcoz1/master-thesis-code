@@ -1,0 +1,58 @@
+---
+# Publica la CA (solo el certificado) en actaas/actaas-auth-ca y el par TLS del borde en actaas/actaas-edge-tls,
+# como scripts/apply-auth-ca-actaas.sh. La clave privada del servidor solo pasa por un fichero temporal 0600.
+- name: Comprobar el certificado y la clave del servidor
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: ["{{ actaas_ca_cert }}", "{{ actaas_server_cert }}", "{{ actaas_server_key }}"]
+  register: actaas_pki_files
+
+- name: Exigir los ficheros de la PKI
+  ansible.builtin.assert:
+    that: actaas_pki_files.results | map(attribute='stat.exists') | min
+    fail_msg: "Faltan ficheros en {{ actaas_pki_dir }} (ca.crt, server.crt, server.key)"
+
+- name: Directorio temporal
+  ansible.builtin.tempfile:
+    state: directory
+  register: actaas_pki_tmp
+  check_mode: false
+  changed_when: false
+
+- name: Generar los manifiestos (sin imprimir la clave)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    kubectl -n actaas create configmap actaas-auth-ca --from-file=ca.crt={{ actaas_ca_cert | quote }} \
+      --dry-run=client -o yaml | kubectl label --local -f - -o yaml \
+      app.kubernetes.io/part-of=actaas app.kubernetes.io/component=pki > {{ actaas_pki_tmp.path }}/ca.yaml
+    kubectl -n actaas create secret tls actaas-edge-tls --cert={{ actaas_server_cert | quote }} \
+      --key={{ actaas_server_key | quote }} --dry-run=client -o yaml | kubectl label --local -f - -o yaml \
+      app.kubernetes.io/part-of=actaas app.kubernetes.io/component=pki > {{ actaas_pki_tmp.path }}/tls.yaml
+  args:
+    executable: /bin/bash
+  changed_when: false
+  check_mode: false
+  no_log: "{{ actaas_no_log | bool }}"
+
+- name: ConfigMap actaas-auth-ca
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_pki_tmp.path }}/ca.yaml"
+
+- name: Secret actaas-edge-tls
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_pki_tmp.path }}/tls.yaml"
+    kapply_no_log: true
+
+- name: Borrar el directorio temporal
+  ansible.builtin.file:
+    path: "{{ actaas_pki_tmp.path }}"
+    state: absent
+  check_mode: false
+  changed_when: false

@@ -1,0 +1,42 @@
+# Carpeta compartida del curso para los puestos de Kubeapps (charts de Victoria 0.3.0, /shared_home).
+# Mismo mecanismo que el catálogo (ensure_shared_storage): PV alias del volumen NFS de actaas/shared-home, con
+# la misma ubicación (server, share, subdir) y solo el UUID del volumeHandle cambiado al namespace, Retain y sin
+# StorageClass. A diferencia del catálogo, el PV es de solo lectura: Kubeapps no sabe quién despliega, así que
+# nadie escribe desde kubeapps-apps. Borrar este PV o su PVC no toca los datos (Retain).
+{% set pv = actaas_ka_shared_pv %}
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: actaas-shared-kubeapps-apps
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: kubeapps-workstation}
+spec:
+  capacity: {{ pv.capacity | to_json }}
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef: {namespace: kubeapps-apps, name: shared-home}
+{% if pv.csi is defined %}
+{% set h = (pv.csi.volumeHandle.split('#') + ['', ''])[:5] %}
+  csi:
+    driver: {{ pv.csi.driver }}
+    volumeHandle: "{{ (h[:3] + ['kubeapps-apps', h[4]]) | join('#') }}"
+    volumeAttributes: {{ pv.csi.volumeAttributes | dict2items | selectattr('key', 'in', ['server', 'share', 'subdir', 'mountPermissions']) | items2dict | to_json }}
+    readOnly: true
+{% else %}
+  nfs: {server: {{ pv.nfs.server }}, path: {{ pv.nfs.path | to_json }}, readOnly: true}
+{% endif %}
+{% if pv.mountOptions is defined %}
+  mountOptions: {{ pv.mountOptions | to_json }}
+{% endif %}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shared-home
+  namespace: kubeapps-apps
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: kubeapps-workstation}
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+  volumeName: actaas-shared-kubeapps-apps
+  resources: {requests: {storage: {{ pv.capacity.storage }}}}

@@ -1,0 +1,11 @@
+[project]
+name = "exam-fibonacci"
+version = "1.0.0"
+description = "Examen práctico ACTaaS: sucesión de Fibonacci"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+timeout = 2
+addopts = "-q -p no:cacheprovider"

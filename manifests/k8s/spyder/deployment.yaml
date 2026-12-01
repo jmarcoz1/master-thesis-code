@@ -1,0 +1,48 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spyder
+  labels:
+    app: spyder
+    app.kubernetes.io/part-of: actaas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: spyder
+  template:
+    metadata:
+      labels:
+        app: spyder
+        app.kubernetes.io/part-of: actaas
+    spec:
+      containers:
+        - name: spyder
+          image: actaas-spyder:day1
+          imagePullPolicy: Never
+          env:
+            - name: APP
+              value: spyder
+            - name: VNC_PASSWORD
+              value: CHANGE_ME
+          ports:
+            - containerPort: 5901
+              name: vnc
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              memory: 256Mi
+              cpu: 50m
+            limits:
+               memory: 1024Mi
+          readinessProbe:
+            tcpSocket:
+              port: 5901
+            initialDelaySeconds: 10
+            periodSeconds: 10
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+             claimName: pvc-spyder-nfs

@@ -1,0 +1,35 @@
+# Estaciones de alumno -> Gitea (HTTP interno :3000) para clonar y entregar desde el escritorio remoto.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gitea-from-workstations, namespace: git, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: gitea}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchExpressions: [{key: actaas/user, operator: Exists}]}
+      ports: [{protocol: TCP, port: 3000}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: actaas-gitea-egress, namespace: student-alumno1, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: git}}
+          podSelector: {matchLabels: {app: gitea}}
+      ports: [{protocol: TCP, port: 3000}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: actaas-gitea-egress, namespace: student-alumno2, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: git}}
+          podSelector: {matchLabels: {app: gitea}}
+      ports: [{protocol: TCP, port: 3000}]

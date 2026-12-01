@@ -1,0 +1,25 @@
+# Credenciales y material privado. No deben publicarse nunca.
+CREDENTIALS.local
+CREDENTIALS*.local
+local.env
+.env
+*.pem
+*.key
+!*.pub
+pki/
+**/pki/
+im-auth.dat
+kubeconfig
+kubeconfig*
+**/.kube/
+*.kubeconfig
+
+# Artefactos locales
+__pycache__/
+*.pyc
+*.retry
+.vault_pass
+.DS_Store
+.idea/
+.vscode/
+*.swp

@@ -1,0 +1,22 @@
+# Generado por Ansible (exam_ci_workstations): salida de las estaciones de {{ item }} hacia Gitea :3000.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: actaas-gitea-egress
+  namespace: student-{{ item }}
+  labels:
+    app.kubernetes.io/part-of: actaas
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: git
+          podSelector:
+            matchLabels:
+              app: gitea
+      ports:
+        - protocol: TCP
+          port: 3000

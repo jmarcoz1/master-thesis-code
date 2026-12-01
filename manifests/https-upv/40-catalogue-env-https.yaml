@@ -1,0 +1,16 @@
+# PREPARADO, NO APLICADO. Emisor y origen HTTPS del catalogo (paso 6 del plan).
+# Tras aplicarlo: kubectl -n actaas rollout restart deploy/catalogue
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: catalogue-upv-env
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+data:
+  KEYCLOAK_ISSUER: "https://158.42.104.51:31443/realms/actaas"
+  KEYCLOAK_CLIENT_ID: "actaas-web"
+  CATALOGUE_ORIGIN: "https://158.42.104.51:32443"
+  USER_NAMESPACES: '{"alumno1":"student-alumno1"}'
+  ACTAAS_NAMESPACE: "actaas"
+  GUACAMOLE_API: "http://guacamole-service.default.svc.cluster.local:8080/guacamole/api"
+  PROMETHEUS_MULTIPROC_DIR: /metrics

@@ -1,0 +1,48 @@
+---
+# Realm actaas: sslRequired, grupos, federación LDAP (LDAP-UPVNET, LDAP-ALUMNO) con mappers fijos de grupo y clientes
+# guacamole, jenkins, actaas-web y grafana con redirect URIs HTTPS. Se habla con Keycloak por el emisor público
+# (actaas-edge, CA interna), como los scripts originales.
+- name: Esperar al emisor público de Keycloak
+  ansible.builtin.uri:
+    url: "https://{{ actaas_public_host }}:31443/realms/master"
+    ca_path: "{{ actaas_ca_cert }}"
+    status_code: 200
+  register: actaas_kc_ready
+  until: actaas_kc_ready.status == 200
+  retries: 40
+  delay: 6
+  check_mode: false
+
+- name: Realm actaas (comprobación)
+  ansible.builtin.command: python3 {{ (role_path ~ '/files/keycloak-converge.py') | quote }} --check
+  environment: &actaas_kc_env
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+    KEYCLOAK_URL: "https://{{ actaas_public_host }}:31443"
+    ACTAAS_CA: "{{ actaas_ca_cert }}"
+    PUBLIC_HOST: "{{ actaas_public_host }}"
+    LDAP_URL: "{{ actaas_ldap_url }}"
+    LDAP_BIND_DN: "{{ actaas_ldap_bind_dn }}"
+    LDAP_PROVIDERS: "{{ actaas_ldap_providers | to_json }}"
+    ACTAAS_KC_GROUPS: "{{ actaas_keycloak_groups | to_json }}"
+  register: actaas_kc_check
+  changed_when: "'cambios pendientes: 0' not in actaas_kc_check.stdout"
+  check_mode: false
+  when: ansible_check_mode
+
+- name: Realm actaas (aplicar, idempotente)
+  ansible.builtin.command: python3 {{ (role_path ~ '/files/keycloak-converge.py') | quote }}
+  environment: *actaas_kc_env
+  register: actaas_kc_apply
+  changed_when: "'cambios aplicados: 0' not in actaas_kc_apply.stdout"
+  when: not ansible_check_mode
+
+- name: Cambios del realm
+  ansible.builtin.debug:
+    msg: "{{ (actaas_kc_check.stdout_lines | default([])) + (actaas_kc_apply.stdout_lines | default([])) }}"
+
+- name: Esperar a oauth2-proxy (necesita el emisor público)
+  ansible.builtin.command: kubectl -n actaas rollout status deploy/oauth2-proxy --timeout=300s
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: false
+  when: not ansible_check_mode

@@ -1,0 +1,77 @@
+# One local stack; cAdvisor supplies Pod resources, node-exporter supplies host resources.
+alertmanager:
+  enabled: false
+defaultRules:
+  create: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+kubelet:
+  serviceMonitor:
+    probes: false
+    resource: false
+prometheusOperator:
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {memory: 256Mi}
+prometheus:
+  serviceAccount:
+    create: true
+    name: actaas-prometheus
+  prometheusSpec:
+    scrapeInterval: 15s
+    evaluationInterval: 15s
+    retention: 7d
+    retentionSize: 1GB
+    resources:
+      requests: {cpu: 50m, memory: 192Mi}
+      limits: {memory: 512Mi}
+    # UPV: managed-nfs-storage export is 1 MiB; TSDB on emptyDir until the NFS backend grows.
+    storageSpec: null
+  service:
+    type: NodePort
+    nodePort: 31003
+kube-state-metrics:
+  metricLabelsAllowlist:
+    - pods=[app.kubernetes.io/part-of,app.kubernetes.io/component,app.kubernetes.io/instance,actaas/ide]
+    - deployments=[app.kubernetes.io/part-of,app.kubernetes.io/component,app.kubernetes.io/instance,actaas/ide]
+    - persistentvolumeclaims=[app.kubernetes.io/part-of]
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {memory: 256Mi}
+prometheus-node-exporter:
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
+grafana:
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  defaultDashboardsEnabled: false
+  # UPV: no PVC (1 MiB NFS). Dashboards come from ConfigMaps, so nothing is lost on restart.
+  persistence:
+    enabled: false
+  service:
+    type: NodePort
+    nodePort: 31002
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 384Mi}
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      searchNamespace: monitoring
+  rbac:
+    namespaced: true
+  grafana.ini:
+    auth.anonymous:
+      enabled: false
+    users:
+      allow_sign_up: false

@@ -1,0 +1,128 @@
+# Vuelta atras: Deployment keycloak en modo desarrollo tal como estaba antes del cambio (revision 3, copia del
+# 27-11-2026, sin estado ni anotaciones). Aplicar: kubectl -n default apply -f rollback-keycloak-devmode.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: keycloak
+    app.kubernetes.io/part-of: actaas
+  name: keycloak
+  namespace: default
+spec:
+  progressDeadlineSeconds: 600
+  replicas: 1
+  revisionHistoryLimit: 10
+  selector:
+    matchLabels:
+      app: keycloak
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: keycloak
+        app.kubernetes.io/part-of: actaas
+    spec:
+      containers:
+      - args:
+        - start-dev
+        - --import-realm
+        env:
+        - name: KEYCLOAK_ADMIN
+          value: admin
+        - name: KC_DB
+          value: postgres
+        - name: KC_DB_URL_HOST
+          value: postgres-service
+        - name: KC_DB_URL_DATABASE
+          valueFrom:
+            secretKeyRef:
+              key: database
+              name: postgres-secret
+        - name: KC_DB_USERNAME
+          valueFrom:
+            secretKeyRef:
+              key: username
+              name: postgres-secret
+        - name: KC_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: postgres-secret
+        - name: KC_HOSTNAME_STRICT
+          value: 'false'
+        - name: KC_HOSTNAME_STRICT_HTTPS
+          value: 'false'
+        - name: KC_HTTP_ENABLED
+          value: 'true'
+        - name: KC_HEALTH_ENABLED
+          value: 'true'
+        - name: KEYCLOAK_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: KEYCLOAK_ADMIN_PASSWORD
+              name: core-admin
+        - name: KC_HOSTNAME_URL
+          value: https://158.42.104.51:31443
+        - name: KC_PROXY_HEADERS
+          value: xforwarded
+        - name: JAVA_OPTS_APPEND
+          value: -Xmx256m
+        image: quay.io/keycloak/keycloak:24.0.5
+        imagePullPolicy: IfNotPresent
+        name: keycloak
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        readinessProbe:
+          failureThreshold: 3
+          httpGet:
+            path: /realms/master
+            port: 8080
+            scheme: HTTP
+          initialDelaySeconds: 40
+          periodSeconds: 15
+          successThreshold: 1
+          timeoutSeconds: 1
+        resources:
+          limits:
+            memory: 512Mi
+          requests:
+            cpu: 50m
+            memory: 256Mi
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: /opt/keycloak/data
+          name: data
+        - mountPath: /opt/keycloak/data/import
+          name: realm
+      dnsPolicy: ClusterFirst
+      initContainers:
+      - command:
+        - sh
+        - -ec
+        - chown 1000:1000 /data; mkdir -p /data/transaction-logs; chown -R 1000:1000
+          /data/transaction-logs
+        image: busybox:1.36
+        imagePullPolicy: IfNotPresent
+        name: writable-data
+        resources: {}
+        terminationMessagePath: /dev/termination-log
+        terminationMessagePolicy: File
+        volumeMounts:
+        - mountPath: /data
+          name: data
+      restartPolicy: Always
+      schedulerName: default-scheduler
+      securityContext: {}
+      terminationGracePeriodSeconds: 30
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: pvc-keycloak-persist
+      - configMap:
+          defaultMode: 420
+          name: keycloak-realm
+        name: realm

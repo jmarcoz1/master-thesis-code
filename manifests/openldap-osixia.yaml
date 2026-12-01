@@ -1,0 +1,67 @@
+# UPV: osixia/openldap public image. Users/groups loaded by Job openldap-bootstrap
+# after the Deployment is Ready (see scripts/bootstrap-openldap-upv.sh).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openldap
+  namespace: actaas
+  labels: {app: openldap, app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: openldap}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: openldap}
+  template:
+    metadata:
+      labels: {app: openldap, app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: openldap}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: openldap
+          image: osixia/openldap:1.5.0
+          args: ["--copy-service"]
+          env:
+            - name: LDAP_ORGANISATION
+              value: ACTaaS
+            - name: LDAP_DOMAIN
+              value: actaas.local
+            - name: LDAP_BASE_DN
+              value: dc=actaas,dc=local
+            - name: LDAP_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: openldap-credentials, key: LDAP_ADMIN_PASSWORD}}
+            - name: LDAP_CONFIG_PASSWORD
+              valueFrom: {secretKeyRef: {name: openldap-credentials, key: LDAP_ADMIN_PASSWORD}}
+            - name: LDAP_TLS
+              value: "false"
+          ports:
+            - {name: ldap, containerPort: 389}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/ldap}
+            - {name: config, mountPath: /etc/ldap/slapd.d}
+          readinessProbe:
+            tcpSocket: {port: 389}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+      volumes:
+        # UPV: emptyDir. mdb on the 1 MiB NFS volume fails (CrashLoopBackOff on 2026-11-04).
+        # Identities are reloaded by scripts/bootstrap-openldap-upv.sh after each restart.
+        # Switch back to persistentVolumeClaim: {claimName: openldap-data} once NFS has space.
+        - name: data
+          emptyDir: {}
+        - name: config
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openldap
+  namespace: actaas
+  labels: {app: openldap, app.kubernetes.io/part-of: actaas}
+spec:
+  type: ClusterIP
+  selector: {app: openldap}
+  ports:
+    - {name: ldap, port: 389, targetPort: ldap}

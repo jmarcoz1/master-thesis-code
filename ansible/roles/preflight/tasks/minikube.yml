@@ -1,0 +1,36 @@
+---
+# Prueba en Minikube: directorio de trabajo, kubeconfig del perfil e IP del nodo como host público.
+- name: Directorio de la prueba
+  ansible.builtin.file:
+    path: "{{ actaas_test_dir }}"
+    state: directory
+    mode: "0700"
+  check_mode: false
+
+- name: Kubeconfig del perfil de Minikube (solo lectura del perfil)
+  ansible.builtin.command: kubectl config view --minify --flatten --context {{ actaas_minikube_profile }}
+  register: preflight_mk_kubeconfig
+  changed_when: false
+  check_mode: false
+  no_log: "{{ actaas_no_log | bool }}"
+
+- name: Guardar el kubeconfig del perfil
+  ansible.builtin.copy:
+    content: "{{ preflight_mk_kubeconfig.stdout }}\n"
+    dest: "{{ actaas_kubeconfig }}"
+    mode: "0600"
+  check_mode: false
+  changed_when: false
+  no_log: "{{ actaas_no_log | bool }}"
+
+- name: IP del nodo de Minikube
+  ansible.builtin.command: minikube -p {{ actaas_minikube_profile }} ip
+  register: preflight_mk_ip
+  changed_when: false
+  check_mode: false
+  when: actaas_public_host | length == 0
+
+- name: Host público = IP del nodo
+  ansible.builtin.set_fact:
+    actaas_public_host: "{{ preflight_mk_ip.stdout | trim }}"
+  when: actaas_public_host | length == 0

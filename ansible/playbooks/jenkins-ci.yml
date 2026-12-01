@@ -1,0 +1,7 @@
+---
+- name: Jenkins con agentes efímeros, exam-fibonacci y exam-entrega
+  hosts: control
+  gather_facts: false
+  roles:
+    - role: preflight
+    - role: jenkins_ci

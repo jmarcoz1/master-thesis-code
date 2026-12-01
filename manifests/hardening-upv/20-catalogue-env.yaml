@@ -1,0 +1,23 @@
+# Configuración del catálogo tras el endurecimiento.
+# NETWORK_POLICY_ENFORCED=true: el catálogo crea el espacio student-<usuario> y sus
+# NetworkPolicies en el primer despliegue. Con false solo funcionan los inquilinos
+# ya existentes; el resto recibe un error y nunca cae en el espacio actaas.
+#
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: catalogue-upv-env
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: provisioner}
+data:
+  KEYCLOAK_ISSUER: "https://158.42.104.51:31443/realms/actaas"
+  KEYCLOAK_CLIENT_ID: "actaas-web"
+  CATALOGUE_ORIGIN: "https://158.42.104.51:32443"
+  USER_NAMESPACES: '{"alumno1":"student-alumno1"}'
+  ACTAAS_NAMESPACE: "actaas"
+  GUACAMOLE_API: "http://guacamole-service.default.svc.cluster.local:8080/guacamole/api"
+  PROMETHEUS_MULTIPROC_DIR: /metrics
+  NETWORK_POLICY_ENFORCED: "true"
+  WORKSTATION_STORAGE_CLASS: "managed-nfs-storage"
+  GUACAMOLE_URL: "https://158.42.104.51:30443/guacamole/"
+  JENKINS_URL: "https://158.42.104.51:31444/"

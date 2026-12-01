@@ -1,0 +1,78 @@
+# New PVCs for the 2026-11-08 persistence migration.
+# Do not reuse the original 4 Nov claims (the postgres one still has a failed leftover).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-mysql-persist
+  namespace: default
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: mysql, actaas/storage: persist-20261108}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-nfs-storage
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-postgres-persist
+  namespace: default
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: postgres, actaas/storage: persist-20261108}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-nfs-storage
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-keycloak-persist
+  namespace: default
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: keycloak, actaas/storage: persist-20261108}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-nfs-storage
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-openldap-data-persist
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: openldap, actaas/storage: persist-20261108}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-nfs-storage
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-openldap-config-persist
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: openldap, actaas/storage: persist-20261108}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-nfs-storage
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-jenkins-persist
+  namespace: default
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: jenkins, actaas/storage: persist-20261108}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-nfs-storage
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-grafana-persist
+  namespace: monitoring
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: grafana, actaas/storage: persist-20261108}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-nfs-storage
+  resources: {requests: {storage: 1Gi}}

@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: guacd
+  labels:
+    app: guacd
+    app.kubernetes.io/part-of: actaas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: guacd
+  template:
+    metadata:
+      labels:
+        app: guacd
+        app.kubernetes.io/part-of: actaas
+    spec:
+      containers:
+      - name: guacd
+        image: guacamole/guacd:1.5.5
+        ports:
+        - containerPort: 4822
+          name: guacd
+        resources:
+          requests:
+            memory: 64Mi
+            cpu: 50m
+          limits:
+            memory: 256Mi
+        readinessProbe:
+          tcpSocket:
+            port: 4822
+          initialDelaySeconds: 5
+          periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: guacd-service
+  labels:
+    app: guacd
+    app.kubernetes.io/part-of: actaas
+spec:
+  type: ClusterIP
+  selector:
+    app: guacd
+  ports:
+  - name: guacd
+    port: 4822
+    targetPort: 4822

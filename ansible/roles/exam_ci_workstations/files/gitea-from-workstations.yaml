@@ -1,0 +1,23 @@
+# Entrada a Gitea :3000 desde los namespaces de estación (etiqueta actaas/user). Igual que la primera política
+# de exam-ci/manifests/70-gitea-from-workstations.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gitea-from-workstations
+  namespace: git
+  labels:
+    app.kubernetes.io/part-of: actaas
+spec:
+  podSelector:
+    matchLabels:
+      app: gitea
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: actaas/user
+                operator: Exists
+      ports:
+        - protocol: TCP
+          port: 3000

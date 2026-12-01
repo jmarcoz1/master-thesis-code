@@ -1,0 +1,60 @@
+---
+# Inventario Minikube: clúster de prueba limpio para comprobar la reproducibilidad. Nada de este inventario toca la UPV.
+# Requisitos: minikube con el runtime containerd y un CNI con NetworkPolicy (calico), por ejemplo
+#   minikube start -p actaas-repro --driver=docker --container-runtime=containerd --cni=calico \
+#     --cpus=4 --memory=8g --disk-size=40g --kubernetes-version=v1.36.4
+# y el fixture de pruebas playbooks/fixtures-minikube.yml (NFS y OpenLDAP de laboratorio, fuera del producto).
+
+actaas_platform: minikube
+actaas_minikube_profile: actaas-repro
+actaas_home: "{{ lookup('env', 'HOME') }}"
+actaas_test_dir: "{{ lookup('env', 'ACTAAS_TEST_DIR') | default(actaas_home ~ '/actaas-minikube-test', true) }}"
+# Kubeconfig propio del perfil (lo crea el rol preflight con "kubectl config view --minify --flatten").
+actaas_kubeconfig: "{{ actaas_test_dir }}/kubeconfig"
+actaas_deploy_dir: "{{ actaas_test_dir }}"
+actaas_credentials_file: "{{ actaas_test_dir }}/CREDENTIALS.minikube.local"
+# IP del nodo de Minikube (minikube -p <perfil> ip). Si se deja vacío, preflight la detecta.
+actaas_public_host: ""
+
+# CA de PRUEBA desechable, generada aquí. Nunca la CA real de la UPV.
+actaas_pki_generate: true
+actaas_pki_dir: "{{ actaas_test_dir }}/pki-test"
+actaas_ca_cert: "{{ actaas_pki_dir }}/ca.crt"
+
+# Almacenamiento: hostPath (clase standard de Minikube); shared-home sobre el NFS del fixture (clase nfs), porque el
+# catálogo solo admite volúmenes compartidos NFS.
+actaas_storage_class: standard
+actaas_shared_storage_class: nfs
+
+# LDAP de laboratorio del fixture (docker/openldap) en actaas.
+actaas_ldap_url: "ldap://openldap.actaas.svc.cluster.local:389"
+actaas_ldap_bind_dn: "cn=keycloak,dc=actaas,dc=local"
+
+# Imágenes propias: tar.gz copiados de ~/actaas-deploy/images; se cargan con "minikube image load".
+actaas_images_dir: "{{ actaas_test_dir }}/images"
+actaas_images_import: true
+
+# Clúster de prueba vacío: se aplican también los cambios que reinician servicios.
+actaas_allow_disruptive: true
+
+exam_ci_dir: ""
+jenkins_ci_dir: ""
+exam_ci_exam: fibonacci
+exam_ci_students:
+  - alumno1
+  - alumno2
+gitea_oidc_source_name: keycloak
+gitea_oidc_discovery_url: "https://{{ actaas_public_host }}:31443/realms/actaas/.well-known/openid-configuration"
+gitea_oidc_scopes: "openid profile email"
+exam_ci_workstation_install_git: false
+workstation_image: "actaas.local/vscode:upv-20261123@sha256:91d24bed8e5e573d3ec6551d325789259e1635e3197de5801595669335c6d896"
+catalogue_image: "actaas.local/catalogue:upv-20261127@sha256:59385ff4fb451b8afe9db1e1a64294b83c3296f14053518eb06834acab9a74e1"
+# Profesorado con escritura en /shared_home desde su estación (el alumnado lo monta solo lectura).
+catalogue_shared_writers: [profesor1]
+catalogue_gitea_api: "http://gitea-http.git.svc.cluster.local:3000/api/v1"
+catalogue_gitea_org: examenes
+catalogue_gitea_exams: "{{ exam_ci_exam }}"
+catalogue_gitea_ldap_source_id: 1
+
+# Kubeapps solo en UPV (en Minikube se usa el catálogo).
+actaas_kubeapps_enabled: false

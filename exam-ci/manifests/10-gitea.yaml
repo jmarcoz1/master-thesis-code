@@ -1,0 +1,125 @@
+# Gitea (ClusterIP; publicado por HTTPS en el proxy de borde, NodePort 31447) para los repositorios de examen. SQLite en un PVC NFS pequeño.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: git
+  labels:
+    app.kubernetes.io/part-of: actaas
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gitea-data
+  namespace: git
+  labels: {app: gitea, app.kubernetes.io/part-of: actaas}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-nfs-storage
+  resources:
+    requests: {storage: 2Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitea
+  namespace: git
+  labels: {app: gitea, app.kubernetes.io/part-of: actaas}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: gitea}
+  template:
+    metadata:
+      labels: {app: gitea, app.kubernetes.io/part-of: actaas}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: gitea
+          image: gitea/gitea:1.27.3-rootless@sha256:1c17ecaead42eb3b5391553d8708103a4beb0e86edf5b9ebc1eb269c318845f2
+          ports:
+            - {name: http, containerPort: 3000}
+          env:
+            - {name: GITEA_APP_INI, value: /var/lib/gitea/custom/conf/app.ini}
+            - {name: GITEA__database__DB_TYPE, value: sqlite3}
+            - {name: GITEA__database__PATH, value: /var/lib/gitea/data/gitea.db}
+            - {name: GITEA__database__SQLITE_JOURNAL_MODE, value: DELETE}
+            - {name: GITEA__security__INSTALL_LOCK, value: "true"}
+            - {name: GITEA__server__DOMAIN, value: 158.42.104.51}
+            - {name: GITEA__server__ROOT_URL, value: "https://158.42.104.51:31447/"}
+            - {name: GITEA__server__HTTP_PORT, value: "3000"}
+            - {name: GITEA__server__DISABLE_SSH, value: "true"}
+            - {name: GITEA__server__START_SSH_SERVER, value: "false"}
+            - {name: GITEA__server__OFFLINE_MODE, value: "true"}
+            - {name: GITEA__server__LFS_START_SERVER, value: "false"}
+            # Registro solo externo (primer login por Keycloak). El formulario de registro no se muestra.
+            - {name: GITEA__service__DISABLE_REGISTRATION, value: "false"}
+            - {name: GITEA__service__REQUIRE_SIGNIN_VIEW, value: "true"}
+            - {name: GITEA__service__DEFAULT_ALLOW_CREATE_ORGANIZATION, value: "false"}
+            - {name: GITEA__repository__DEFAULT_PRIVATE, value: private}
+            - {name: GITEA__repository__DEFAULT_BRANCH, value: main}
+            - {name: GITEA__actions__ENABLED, value: "false"}
+            - {name: GITEA__mailer__ENABLED, value: "false"}
+            - {name: GITEA__log__LEVEL, value: Info}
+            - {name: GITEA__metrics__ENABLED, value: "false"}
+            - {name: GITEA__webhook__ALLOWED_HOST_LIST, value: jenkins-service.default.svc.cluster.local}
+            - {name: GITEA__webhook__DELIVER_TIMEOUT, value: "10"}
+            - {name: GITEA__service__SHOW_REGISTRATION_BUTTON, value: "false"}
+            - {name: GITEA__repository__MAX_CREATION_LIMIT, value: "0"}
+            # SSO con Keycloak (origen OAuth2 "keycloak"; 23-11-2026)
+            - {name: SSL_CERT_FILE, value: /etc/actaas-ca/ca.crt}
+            - {name: GITEA__service__ALLOW_ONLY_EXTERNAL_REGISTRATION, value: "true"}
+            - {name: GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION, value: "true"}
+            - {name: GITEA__oauth2_client__USERNAME, value: preferred_username}
+            - {name: GITEA__oauth2_client__ACCOUNT_LINKING, value: auto}
+            - {name: GITEA__oauth2_client__UPDATE_AVATAR, value: "false"}
+            - {name: GITEA__openid__ENABLE_OPENID_SIGNIN, value: "false"}
+            - {name: GITEA__openid__ENABLE_OPENID_SIGNUP, value: "false"}
+          readinessProbe:
+            httpGet: {path: /api/healthz, port: 3000}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/healthz, port: 3000}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 384Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/gitea}
+            - {name: tmp, mountPath: /tmp}
+            - {name: actaas-ca, mountPath: /etc/actaas-ca, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: gitea-data}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+        # Certificado público de la CA interna: kubectl -n git create configmap actaas-ca --from-file=ca.crt=~/actaas-deploy/pki/ca.crt
+        - name: actaas-ca
+          configMap: {name: actaas-ca}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitea-http
+  namespace: git
+  labels: {app: gitea, app.kubernetes.io/part-of: actaas}
+spec:
+  type: ClusterIP
+  selector: {app: gitea}
+  ports:
+    - {name: http, port: 3000, targetPort: 3000}

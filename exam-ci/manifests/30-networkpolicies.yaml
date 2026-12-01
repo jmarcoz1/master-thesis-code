@@ -1,0 +1,62 @@
+# git: todo denegado salvo DNS de salida y la entrada al puerto 3000 desde los agentes y el controlador Jenkins.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: actaas-default-deny, namespace: git, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: actaas-dns, namespace: git, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gitea-from-jenkins, namespace: git, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: gitea}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: jenkins-agents}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: default}}
+          podSelector: {matchLabels: {app: jenkins}}
+      ports: [{protocol: TCP, port: 3000}]
+---
+# monitoring: el Pushgateway solo acepta a Prometheus (scrape) y a los agentes de Jenkins (push).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: pushgateway-ingress, namespace: monitoring, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: pushgateway}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app.kubernetes.io/name: prometheus}}
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: jenkins-agents}}
+      ports: [{protocol: TCP, port: 9091}]
+---
+# jenkins-agents: salidas adicionales hacia Gitea y el Pushgateway (el resto sigue bloqueado por default-deny).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: agents-to-gitea-and-pushgateway, namespace: jenkins-agents, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: git}}
+          podSelector: {matchLabels: {app: gitea}}
+      ports: [{protocol: TCP, port: 3000}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+          podSelector: {matchLabels: {app: pushgateway}}
+      ports: [{protocol: TCP, port: 9091}]

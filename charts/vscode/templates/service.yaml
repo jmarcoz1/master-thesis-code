@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "vscode.name" . }}
+  labels:
+    {{- include "vscode.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/name: vscode
+  ports:
+    - name: rdp
+      port: 3389
+      targetPort: rdp

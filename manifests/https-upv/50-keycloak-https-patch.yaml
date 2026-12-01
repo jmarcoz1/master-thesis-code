@@ -1,0 +1,11 @@
+# PREPARADO, NO APLICADO. Parche estrategico para deploy/keycloak (namespace default).
+# Unico cambio: URL publica (y por tanto el emisor) pasa a https://158.42.104.51:31443.
+# Keycloak sigue sirviendo HTTP interno en 8080; el TLS lo termina actaas-edge.
+# Aplicar: kubectl -n default patch deploy keycloak --type strategic --patch-file 50-keycloak-https-patch.yaml
+spec:
+  template:
+    spec:
+      containers:
+        - name: keycloak
+          env:
+            - {name: KC_HOSTNAME_URL, value: "https://158.42.104.51:31443"}

@@ -1,0 +1,110 @@
+# Generado por Ansible (actaas_apiserver_oidc). RBAC por grupo OIDC (prefijo oidc:) y Kubernetes Dashboard detrás
+# de oauth2-proxy (cliente kubernetes-dashboard) en actaas-edge 31449. Sin cluster-admin para identidades OIDC.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: oidc-teachers-view, labels: {app.kubernetes.io/part-of: actaas}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "oidc:teachers"}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: oidc-teachers-edit, namespace: kubeapps-apps, labels: {app.kubernetes.io/part-of: actaas}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: edit}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: "oidc:teachers"}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: oauth2-proxy-dashboard-config, namespace: kubernetes-dashboard, labels: {app.kubernetes.io/part-of: actaas}}
+data:
+  oauth2-proxy.cfg: |
+    provider = "keycloak-oidc"
+    http_address = "0.0.0.0:4180"
+    oidc_issuer_url = "https://{{ actaas_public_host }}:31443/realms/actaas"
+    client_id = "kubernetes-dashboard"
+    redirect_url = "https://{{ actaas_public_host }}:31449/oauth2/callback"
+    scope = "openid profile email"
+    code_challenge_method = "S256"
+    provider_ca_files = ["/ca/ca.crt"]
+    email_domains = ["*"]
+    allowed_groups = ["teachers", "profesor"]
+    cookie_name = "__Secure-dashboard"
+    cookie_secure = true
+    cookie_httponly = true
+    cookie_samesite = "lax"
+    cookie_expire = "1h"
+    cookie_refresh = "4m"
+    session_store_type = "cookie"
+    upstreams = ["http://kubernetes-dashboard.kubernetes-dashboard.svc.cluster.local:9090/"]
+    reverse_proxy = true
+    # El Dashboard llama a la API con el ID token del profesor (audiencia kubernetes-dashboard).
+    pass_authorization_header = true
+    pass_access_token = false
+    skip_provider_button = true
+    # Cierra la sesión SSO de Keycloak al salir (id_token_hint, sin confirmación).
+    backend_logout_url = "https://{{ actaas_public_host }}:31443/realms/actaas/protocol/openid-connect/logout?id_token_hint={id_token}"
+    whitelist_domains = ["{{ actaas_public_host }}:31449", "{{ actaas_public_host }}:31443"]
+    request_logging = false
+    silence_ping_logging = true
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: actaas-auth-ca, namespace: kubernetes-dashboard, labels: {app.kubernetes.io/part-of: actaas}}
+data:
+  ca.crt: |
+    {{ lookup('file', actaas_ca_cert) | indent(4) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: oauth2-proxy-dashboard, namespace: kubernetes-dashboard, labels: {app: oauth2-proxy-dashboard, app.kubernetes.io/part-of: actaas}}
+spec:
+  replicas: 1
+  strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+  selector: {matchLabels: {app: oauth2-proxy-dashboard}}
+  template:
+    metadata: {labels: {app: oauth2-proxy-dashboard, app.kubernetes.io/part-of: actaas}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: oauth2-proxy
+          image: "{{ actaas_oidc_proxy_image }}"
+          imagePullPolicy: IfNotPresent
+          args: ["--config=/config/oauth2-proxy.cfg"]
+          env:
+            - {name: OAUTH2_PROXY_CLIENT_SECRET, valueFrom: {secretKeyRef: {name: oauth2-proxy-dashboard, key: client-secret}}}
+            - {name: OAUTH2_PROXY_COOKIE_SECRET, valueFrom: {secretKeyRef: {name: oauth2-proxy-dashboard, key: cookie-secret}}}
+          ports: [{name: http, containerPort: 4180}]
+          readinessProbe: {httpGet: {path: /ping, port: http}, periodSeconds: 10}
+          resources: {requests: {cpu: 5m, memory: 16Mi}, limits: {cpu: 200m, memory: 64Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: ca, mountPath: /ca, readOnly: true}
+      volumes:
+        - {name: config, configMap: {name: oauth2-proxy-dashboard-config}}
+        - {name: ca, configMap: {name: actaas-auth-ca}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: oauth2-proxy-dashboard, namespace: kubernetes-dashboard, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  selector: {app: oauth2-proxy-dashboard}
+  ports: [{name: http, port: 4180, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: dashboard-from-oauth2-proxy, namespace: kubernetes-dashboard, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {k8s-app: kubernetes-dashboard}}
+  policyTypes: [Ingress]
+  ingress: [{from: [{podSelector: {matchLabels: {app: oauth2-proxy-dashboard}}}], ports: [{port: 9090, protocol: TCP}]}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: oauth2-proxy-dashboard-from-edge, namespace: kubernetes-dashboard, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: oauth2-proxy-dashboard}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: actaas}}, podSelector: {matchLabels: {app: actaas-edge}}}]
+      ports: [{port: 4180, protocol: TCP}]

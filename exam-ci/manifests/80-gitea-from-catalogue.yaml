@@ -1,0 +1,13 @@
+# Catálogo (namespace actaas) -> API de Gitea (HTTP interno :3000). Al aprovisionar una estación, el catálogo
+# da de alta la cuenta del alumno vinculada al LDAP y genera su repositorio examenes/<examen>-<alumno>.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gitea-from-catalogue, namespace: git, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: gitea}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: actaas}}
+          podSelector: {matchLabels: {app: catalogue}}
+      ports: [{protocol: TCP, port: 3000}]

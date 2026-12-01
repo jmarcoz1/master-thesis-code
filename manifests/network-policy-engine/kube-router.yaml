@@ -1,0 +1,127 @@
+# Motor de NetworkPolicy: kube-router v2.12.0 solo como cortafuegos (Flannel y kube-proxy intactos).
+# Derivado del DaemonSet firewall-only de upstream v2.12.0. No usar kube-router --cleanup-config.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: actaas-networking
+  labels:
+    app.kubernetes.io/part-of: actaas
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: actaas-netpol
+  namespace: actaas-networking
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: actaas-netpol
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, pods, services, nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: actaas-netpol
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: actaas-netpol
+subjects:
+  - kind: ServiceAccount
+    name: actaas-netpol
+    namespace: actaas-networking
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: actaas-netpol
+  namespace: actaas-networking
+spec:
+  selector:
+    matchLabels: {app: actaas-netpol}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 1}
+  template:
+    metadata:
+      labels: {app: actaas-netpol}
+    spec:
+      serviceAccountName: actaas-netpol
+      hostNetwork: true
+      hostPID: true
+      dnsPolicy: Default
+      nodeSelector: {kubernetes.io/os: linux}
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            # Estado desplegado: ambos workers (un termino por nodo; matchFields admite un solo valor).
+            # netpol-engine.sh install-canary aplica solo el primer termino (vnode-1).
+            # kubeserver no lo necesita: NoSchedule, sin pods seleccionados por politicas.
+            nodeSelectorTerms:
+              - matchFields: [{key: metadata.name, operator: In, values: [vnode-1.localdomain]}]
+              - matchFields: [{key: metadata.name, operator: In, values: [vnode-2.localdomain]}]  # extend
+      tolerations:
+        - {operator: Exists, effect: NoSchedule}
+        - {operator: Exists, effect: NoExecute}
+      containers:
+        - name: kube-router
+          # Indice multiarquitectura de v2.12.0 fijado por digest (amd64: sha256:29034446...6c78).
+          image: docker.io/cloudnativelabs/kube-router:v2.12.0@sha256:e1da38f71e2f1521e7a74c5cdaa511fdee9d2ee76972b25c9b5785b030b96fe4
+          imagePullPolicy: IfNotPresent
+          args:
+            - --run-router=false
+            - --run-firewall=true
+            - --run-service-proxy=false
+            - --run-loadbalancer=false
+            - --enable-cni=false
+            - --enable-ipv4=true
+            - --enable-ipv6=false
+            # Read-only apiserver flag check, 11 Nov 2026.
+            - --service-cluster-ip-range=10.96.0.0/12
+            - --service-node-port-range=80-35000
+            - --use-nftables-for-netpol=false
+            # false (valor por defecto de upstream): con true kube-router anade REJECT por CIDR de pods
+            # en la cadena TAIL y puede cortar trafico de pods aun no programados. Ventana aceptada:
+            # segundos al arrancar un pod nuevo hasta que su cadena KUBE-POD-FW-* existe.
+            - --netpol-default-deny=false
+            - --metrics-port=0
+          env:
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          securityContext: {privileged: true}
+          resources:
+            # Workers de 4 GB: requests reducidos respecto a upstream (250m/250Mi).
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {memory: 384Mi}
+          startupProbe:
+            httpGet: {path: /healthz, port: 20244}
+            periodSeconds: 5
+            failureThreshold: 30
+          # Upstream: periodo 3 s, timeout 1 s. El 17 Nov 11:39 fallo en vnode-1 al arrancar una estacion
+          # VS Code (pico de CPU) y reinicio el contenedor; las reglas persisten en el kernel, pero se relaja.
+          livenessProbe:
+            httpGet: {path: /healthz, port: 20244}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - {name: lib-modules, mountPath: /lib/modules, readOnly: true}
+            - {name: xtables-lock, mountPath: /run/xtables.lock}
+      volumes:
+        - name: lib-modules
+          hostPath: {path: /lib/modules, type: Directory}
+        - name: xtables-lock
+          hostPath: {path: /run/xtables.lock, type: FileOrCreate}

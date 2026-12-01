@@ -1,0 +1,62 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "workstation.name" . }}
+  labels:
+    {{- include "workstation.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/name: {{ .Values.ideName }}
+  template:
+    metadata:
+      labels:
+        {{- include "workstation.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: {{ .Values.ideName }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [NET_RAW, NET_ADMIN, SYS_ADMIN]
+          env:
+            - name: WORKSTATION_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "credentialsSecret is required" .Values.credentialsSecret | quote }}
+                  key: password
+          ports:
+            - {name: rdp, containerPort: 3389}
+          startupProbe:
+            exec: {command: ["/usr/local/bin/workstation-health"]}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            tcpSocket: {port: rdp}
+            periodSeconds: 5
+          livenessProbe:
+            exec: {command: ["/usr/local/bin/workstation-health"]}
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - {name: home, mountPath: {{ .Values.storage.userMountPath | quote }}}
+            # /shared_home: solo lectura para el alumnado; escritura solo con storage.sharedReadOnly=false (profesorado).
+            - {name: shared, mountPath: {{ .Values.storage.sharedMountPath | quote }}, readOnly: {{ .Values.storage.sharedReadOnly }}}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: home
+          persistentVolumeClaim:
+            claimName: {{ default (printf "home-%s" .Values.userName) .Values.storage.userPvc | quote }}
+        - name: shared
+          persistentVolumeClaim:
+            claimName: {{ required "storage.sharedPvc is required" .Values.storage.sharedPvc | quote }}
+        - name: shm
+          emptyDir: {medium: Memory, sizeLimit: 256Mi}

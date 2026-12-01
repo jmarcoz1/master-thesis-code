@@ -1,0 +1,124 @@
+# HISTÓRICO: manifiesto del despliegue inicial (deploy-upv.sh), con Keycloak en modo desarrollo (start-dev).
+# El estado vigente lo genera ansible/roles/actaas_core/templates/keycloak.yaml.j2 (modo producción, kc.sh start,
+# preparado el 27-11-2026). No aplicar sobre la UPV.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels:
+    app: keycloak
+    app.kubernetes.io/part-of: actaas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: keycloak
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: keycloak
+        app.kubernetes.io/part-of: actaas
+    spec:
+      initContainers:
+      - name: writable-data
+        image: busybox:1.36
+        command:
+        - sh
+        - -ec
+        - chown 1000:1000 /data; mkdir -p /data/transaction-logs; chown -R 1000:1000
+          /data/transaction-logs
+        volumeMounts:
+        - name: data
+          mountPath: /data
+      containers:
+      - name: keycloak
+        image: quay.io/keycloak/keycloak:24.0.5
+        args:
+        - start-dev
+        - --import-realm
+        env:
+        - name: KEYCLOAK_ADMIN
+          value: admin
+        - name: KC_DB
+          value: postgres
+        - name: KC_DB_URL_HOST
+          value: postgres-service
+        - name: KC_DB_URL_DATABASE
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: database
+        - name: KC_DB_USERNAME
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: username
+        - name: KC_DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: postgres-secret
+              key: password
+        - name: KC_HOSTNAME_STRICT
+          value: 'false'
+        - name: KC_HOSTNAME_STRICT_HTTPS
+          value: 'false'
+        - name: KC_HTTP_ENABLED
+          value: 'true'
+        - name: KC_HEALTH_ENABLED
+          value: 'true'
+        - name: KEYCLOAK_ADMIN_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: core-admin
+              key: KEYCLOAK_ADMIN_PASSWORD
+        - name: KC_HOSTNAME_URL
+          value: http://158.42.104.51:31001
+        - name: KC_PROXY_HEADERS
+          value: xforwarded
+        - name: JAVA_OPTS_APPEND
+          value: -Xmx256m
+        ports:
+        - containerPort: 8080
+          name: http
+        volumeMounts:
+        - name: data
+          mountPath: /opt/keycloak/data
+        - name: realm
+          mountPath: /opt/keycloak/data/import
+        resources:
+          requests:
+            cpu: 50m
+            memory: 256Mi
+          limits:
+            memory: 512Mi
+        readinessProbe:
+          httpGet:
+            path: /realms/master
+            port: 8080
+          initialDelaySeconds: 40
+          periodSeconds: 15
+      volumes:
+      - name: data
+        emptyDir: {}
+      - name: realm
+        configMap:
+          name: keycloak-realm
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak-service
+  labels:
+    app: keycloak
+    app.kubernetes.io/part-of: actaas
+spec:
+  type: NodePort
+  selector:
+    app: keycloak
+  ports:
+  - name: http
+    port: 8080
+    targetPort: 8080
+    nodePort: 31001

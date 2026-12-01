@@ -1,0 +1,5 @@
+ideName: spyder
+image: {repository: actaas.local/spyder, tag: "upv-20261123@sha256:0471c808f59bc40e62db74d40ea03948fddb69e64cd106b7a7f3cb903b04551d", pullPolicy: IfNotPresent}
+resources:
+  requests: {cpu: 100m, memory: 384Mi}
+  limits: {cpu: "2", memory: 1536Mi}

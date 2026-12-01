@@ -1,0 +1,20 @@
+userName: ""
+credentialsSecret: workstation-credentials
+image:
+  repository: actaas-vscode
+  tag: day2
+  pullPolicy: IfNotPresent
+pvc:
+  # Empty selects home-<userName>. This claim is provisioned outside Helm.
+  name: ""
+  mountPath: /root
+sharedStorage:
+  existingClaim: shared-home
+  mountPath: /shared_home
+  readOnly: false
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1536Mi

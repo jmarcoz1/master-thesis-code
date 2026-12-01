@@ -1,0 +1,7 @@
+---
+actaas_storage_pvcs:
+  - {name: pvc-mysql-persist, ns: default, component: mysql, size: 2Gi}
+  - {name: pvc-postgres-persist, ns: default, component: postgres, size: 2Gi}
+  - {name: pvc-keycloak-persist, ns: default, component: keycloak, size: 1Gi}
+  - {name: pvc-jenkins-persist, ns: default, component: jenkins, size: 2Gi}
+  - {name: pvc-grafana-persist, ns: monitoring, component: grafana, size: 1Gi}

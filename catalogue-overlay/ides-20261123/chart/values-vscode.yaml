@@ -1,0 +1,5 @@
+ideName: vscode
+image: {repository: actaas.local/vscode, tag: "upv-20261123@sha256:91d24bed8e5e573d3ec6551d325789259e1635e3197de5801595669335c6d896", pullPolicy: IfNotPresent}
+resources:
+  requests: {cpu: 100m, memory: 384Mi}
+  limits: {cpu: "2", memory: 1536Mi}

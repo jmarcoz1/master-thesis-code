@@ -1,0 +1,75 @@
+---
+# Acceso a Gitea desde el escritorio remoto (23-11-2026). Generaliza manifests/70 a todos los alumnos de
+# exam_ci_students cuyo namespace student-<alumno> exista. Desde el 23-11 el catálogo crea esta misma política al
+# aprovisionar o reconciliar cada estación (services/tenancy.py); el rol cubre los namespaces anteriores.
+- name: Ruta de los ficheros del rol
+  ansible.builtin.set_fact:
+    exam_ci_ws_files: "{{ role_path }}/files"
+
+- name: Entrada a Gitea desde las estaciones
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ exam_ci_ws_files }}/gitea-from-workstations.yaml"
+    kapply_disruptive: false
+
+- name: Namespaces de estación existentes (solo lectura)
+  ansible.builtin.command: kubectl get ns -l actaas/user -o jsonpath={.items[*].metadata.name}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: exam_ci_ws_ns
+  changed_when: false
+  check_mode: false
+
+- name: Directorio temporal para las políticas por alumno
+  ansible.builtin.tempfile:
+    state: directory
+  register: exam_ci_ws_tmp
+  check_mode: false
+  changed_when: false
+
+- name: Generar actaas-gitea-egress por alumno
+  ansible.builtin.template:
+    src: gitea-egress.yaml.j2
+    dest: "{{ exam_ci_ws_tmp.path }}/{{ item }}.yaml"
+    mode: "0600"
+  loop: "{{ exam_ci_students }}"
+  when: ('student-' ~ item) in exam_ci_ws_ns.stdout.split()
+  check_mode: false
+  changed_when: false
+
+- name: Aplicar actaas-gitea-egress por alumno
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ exam_ci_ws_tmp.path }}/{{ item }}.yaml"
+    kapply_disruptive: false
+  loop: "{{ exam_ci_students }}"
+  when: ('student-' ~ item) in exam_ci_ws_ns.stdout.split()
+
+- name: Borrar el directorio temporal
+  ansible.builtin.file:
+    path: "{{ exam_ci_ws_tmp.path }}"
+    state: absent
+  check_mode: false
+  changed_when: false
+
+- name: Instalar git en las estaciones en marcha (no persiste; la imagen upv-20261123 ya trae git)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for p in $(kubectl -n student-{{ item }} get pod -o jsonpath='{.items[*].metadata.name}'); do
+      kubectl -n student-{{ item }} exec "$p" -- sh -c 'command -v git >/dev/null || (apt-get update -qq && apt-get install -y -qq git)'
+    done
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  loop: "{{ exam_ci_students }}"
+  changed_when: true
+  when:
+    - exam_ci_workstation_install_git | bool
+    - ('student-' ~ item) in exam_ci_ws_ns.stdout.split()
+    - not ansible_check_mode
+  tags: [never, workstation_git]

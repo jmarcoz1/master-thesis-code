@@ -1,0 +1,160 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jenkins-casc
+  namespace: default
+  labels:
+    app: jenkins
+    app.kubernetes.io/part-of: actaas
+data:
+  jenkins.yaml: |
+    jenkins:
+      systemMessage: "ACTaaS Jenkins. Login via Keycloak realm actaas. Builds run in ephemeral pods (namespace jenkins-agents)."
+      numExecutors: 0
+      mode: EXCLUSIVE
+      slaveAgentPort: -1
+      securityRealm:
+        oic:
+          clientId: "jenkins"
+          clientSecret: "${JENKINS_CLIENT_SECRET}"
+          userNameField: "preferred_username"
+          groupsFieldName: "groups"
+          fullNameFieldName: "name"
+          emailFieldName: "email"
+          disableSslVerification: false
+          logoutFromOpenidProvider: false
+          rootURLFromRequest: true
+          serverConfiguration:
+            manual:
+              authorizationServerUrl: "https://158.42.104.51:31443/realms/actaas/protocol/openid-connect/auth"
+              tokenServerUrl: "http://keycloak-service:8080/realms/actaas/protocol/openid-connect/token"
+              userInfoServerUrl: "http://keycloak-service:8080/realms/actaas/protocol/openid-connect/userinfo"
+              jwksServerUrl: "http://keycloak-service:8080/realms/actaas/protocol/openid-connect/certs"
+              endSessionUrl: "https://158.42.104.51:31443/realms/actaas/protocol/openid-connect/logout"
+              issuer: "https://158.42.104.51:31443/realms/actaas"
+              scopes: "openid profile email"
+              tokenAuthMethod: "client_secret_post"
+          properties:
+            - escapeHatch:
+                username: "admin"
+                secret: "${JENKINS_ADMIN_PASSWORD}"
+                group: "admin"
+      authorizationStrategy:
+        globalMatrix:
+          permissions:
+            - "USER:Overall/Administer:admin"
+            - "GROUP:Overall/Administer:profesor"
+            - "GROUP:Overall/Read:apps-jenkins"
+            - "GROUP:Job/Read:apps-jenkins"
+            - "GROUP:Job/Build:apps-jenkins"
+      clouds:
+        - kubernetes:
+            name: "kubernetes"
+            namespace: "jenkins-agents"
+            jenkinsUrl: "http://jenkins-service.default.svc.cluster.local:8080/"
+            webSocket: true
+            skipTlsVerify: false
+            containerCapStr: "4"
+            maxRequestsPerHostStr: "32"
+            connectTimeout: 10
+            readTimeout: 20
+            podRetention: "never"
+            templates:
+              - name: "k8s-agent"
+                label: "k8s-agent"
+                namespace: "jenkins-agents"
+                nodeUsageMode: EXCLUSIVE
+                instanceCap: 4
+                idleMinutes: 0
+                podRetention: "never"
+                yaml: |
+                  apiVersion: v1
+                  kind: Pod
+                  metadata:
+                    labels:
+                      app.kubernetes.io/part-of: actaas
+                      app.kubernetes.io/component: jenkins-agent
+                  spec:
+                    automountServiceAccountToken: false
+                    securityContext:
+                      runAsNonRoot: true
+                      runAsUser: 1000
+                      runAsGroup: 1000
+                      fsGroup: 1000
+                      seccompProfile:
+                        type: RuntimeDefault
+                    containers:
+                      - name: jnlp
+                        resources:
+                          requests:
+                            cpu: 250m
+                            memory: 256Mi
+                          limits:
+                            cpu: 500m
+                            memory: 512Mi
+                        securityContext:
+                          allowPrivilegeEscalation: false
+                          capabilities:
+                            drop: ["ALL"]
+    credentials:
+      system:
+        domainCredentials:
+          - credentials:
+              - usernamePassword:
+                  scope: GLOBAL
+                  id: "gitea-ci"
+                  username: "jenkins-ci"
+                  password: "${GITEA_CI_PASSWORD}"
+                  description: "Gitea interno: lectura de los repositorios de examen (org examenes)"
+    unclassified:
+      location:
+        url: "https://158.42.104.51:31444/"
+    jobs:
+      - script: |
+          pipelineJob('actaas-demo') {
+            description('Demo pipeline of ACTaaS: runs in an ephemeral agent pod (label k8s-agent, namespace jenkins-agents).')
+            logRotator { numToKeep(20) }
+            definition {
+              cps {
+                sandbox(true)
+                script('''\
+          node('k8s-agent') {
+            stage('Agent') {
+              sh 'echo "Agent pod: $(hostname)"; id; uname -srm; java -version 2>&1 | head -1'
+            }
+            stage('Checkout') {
+              git url: 'https://github.com/jenkins-docs/simple-java-maven-app.git', branch: 'master'
+              sh 'git log -1 --oneline; ls'
+            }
+            stage('Build') {
+              sh 'echo "Entries in repo: $(ls -A | wc -l)"; echo "ACTaaS demo build OK"'
+            }
+          }
+          '''.stripIndent())
+              }
+            }
+          }
+      - script: |
+          pipelineJob('exam-fibonacci') {
+            description('Corrección automática del examen de Fibonacci: clona el repositorio de cada alumno desde Gitea, ejecuta las pruebas oficiales y publica la nota en Prometheus/Grafana.')
+            parameters {
+              stringParam('EXAM', 'fibonacci', 'Identificador del examen (repositorio examenes/exam-EXAM-template)')
+              stringParam('STUDENTS', 'alumno1 alumno2 alumno3', 'Alumnos a corregir separados por espacios (repositorio examenes/EXAM-ALUMNO)')
+            }
+            logRotator { numToKeep(30) }
+            definition {
+              cpsScm {
+                scm {
+                  git {
+                    remote {
+                      url('http://gitea-http.git.svc.cluster.local:3000/examenes/actaas-exam-ci.git')
+                      credentials('gitea-ci')
+                    }
+                    branch('*/main')
+                  }
+                }
+                scriptPath('Jenkinsfile')
+                lightweight(true)
+              }
+            }
+          }

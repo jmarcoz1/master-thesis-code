@@ -1,0 +1,18 @@
+# Valores del chart codeblock (adaptado de Victoria López Servera para ACTaaS UPV).
+# podName: nombre del alumno (obligatorio, minúsculas, cifras y guiones). ip_server ya no se usa: el home es un PVC.
+podName: ""
+image:
+  repository: actaas.local/codeblocks
+  tag: "upv-20261123@sha256:da0a90bf93ca7d1be5ad209b19f8a47f8ff461711ca42e72eca32fda33c41dd1"
+  pullPolicy: IfNotPresent
+storage:
+  storageClass: managed-nfs-storage
+  size: 1Gi
+# Carpeta compartida del curso en /shared_home, siempre en solo lectura (no hay valor para hacerla escribible).
+# El PVC lo crea el despliegue de ACTaaS en kubeapps-apps (rol actaas_kubeapps).
+sharedHome:
+  enabled: true
+  claimName: shared-home
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {cpu: "1", memory: 1024Mi}

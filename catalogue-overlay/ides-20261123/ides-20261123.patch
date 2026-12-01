@@ -1,0 +1,177 @@
+Only in app-new: __pycache__
+diff -ru app-running/app.py app-new/app.py
+--- app-running/app.py	2026-11-17 10:41:22.000000000 +0100
++++ app-new/app.py	2026-11-23 19:24:06.260041700 +0100
+@@ -107,10 +107,22 @@
+     return ("<!doctype html><html lang=en><meta charset=utf-8><title>ACTaaS catalogue</title>"
+             "<h1>ACTaaS catalogue</h1><p>Signed in as <strong>" + html.escape(user) + "</strong></p>"
+             "<p>Personal home: home-" + html.escape(user) + " · Namespace: " + html.escape(scope) + "</p>"
+-            "<form method=post action=/workstations><input type=hidden name=csrf value='" + session["csrf"] + "'>"
+-            "<input type=hidden name=ide value=vscode><button name=action value=deploy>Deploy VS Code</button> "
+-            "<button name=action value=destroy>Remove workstation (keep home)</button></form>"
+-            "<p><a href=/api/me>My workstation status</a></p>" + links() + "</html>")
++            "<ul>" + ide_forms(session["csrf"]) + "</ul>"
++            "<p><a href=/workstations>My workstations</a> · <a href=/api/me>VS Code status</a></p>" + links() + "</html>")
++
++
++def ide_forms(token):
++    # One form per IDE in catalogue.json; ownership stays server-side (only csrf, ide and action are posted).
++    rows = []
++    for ide, meta in controller.catalogue.items():
++        rows.append("<li><strong>" + html.escape(meta.get("name", ide)) + "</strong>: "
++                    + html.escape(meta.get("description", "")) + " "
++                    "<form method=post action=/workstations style='display:inline'>"
++                    "<input type=hidden name=csrf value='" + token + "'>"
++                    "<input type=hidden name=ide value='" + html.escape(ide) + "'>"
++                    "<button name=action value=deploy>Deploy</button> "
++                    "<button name=action value=destroy>Remove (keep home)</button></form></li>")
++    return "".join(rows)
+ 
+ 
+ @app.get("/api/me")
+diff -ru app-running/catalogue.json app-new/catalogue.json
+--- app-running/catalogue.json	2026-11-23 12:58:10.000000000 +0100
++++ app-new/catalogue.json	2026-11-23 19:29:19.239214791 +0100
+@@ -2,7 +2,7 @@
+   "codeblocks": {
+     "name": "CodeBlocks",
+     "description": "C and C++ development with GCC.",
+-    "image": "actaas-codeblocks:1.0.0",
++    "image": "actaas.local/codeblocks:upv-20261123@sha256:da0a90bf93ca7d1be5ad209b19f8a47f8ff461711ca42e72eca32fda33c41dd1",
+     "chartValues": "values-codeblocks.yaml",
+     "remote": {
+       "protocol": "rdp",
+@@ -38,7 +38,7 @@
+   "spyder": {
+     "name": "Spyder",
+     "description": "Scientific Python development with Qt.",
+-    "image": "actaas-spyder:1.0.0",
++    "image": "actaas.local/spyder:upv-20261123@sha256:0471c808f59bc40e62db74d40ea03948fddb69e64cd106b7a7f3cb903b04551d",
+     "chartValues": "values-spyder.yaml",
+     "remote": {
+       "protocol": "rdp",
+@@ -56,7 +56,7 @@
+   "jupyter": {
+     "name": "Jupyter Notebooks",
+     "description": "Python notebooks in the workstation browser.",
+-    "image": "actaas-jupyter:1.0.0",
++    "image": "actaas.local/jupyter:upv-20261123@sha256:edba37974775a2a1aff7eddca835a0400678bb0da9eff3bd9b4be5507c2fbb7d",
+     "chartValues": "values-jupyter.yaml",
+     "remote": {
+       "protocol": "rdp",
+@@ -74,7 +74,7 @@
+   "bluej": {
+     "name": "BlueJ",
+     "description": "Java teaching environment, version 5.3.0.",
+-    "image": "actaas-bluej:1.0.0",
++    "image": "actaas.local/bluej:upv-20261123@sha256:abdcd79ba4bdff79ae3a41669e5bbfd14a76d451351e36b810712955ffe591fb",
+     "chartValues": "values-bluej.yaml",
+     "remote": {
+       "protocol": "rdp",
+@@ -92,11 +92,29 @@
+   "eclipse": {
+     "name": "Eclipse",
+     "description": "Java IDE, Eclipse 2024-03.",
+-    "image": "actaas-eclipse:1.0.0",
++    "image": "actaas.local/eclipse:upv-20261123@sha256:b937226b15f0b9b9cc1bc191425ba38dc94237dbad52dba0342c9d5f65ec69f2",
+     "chartValues": "values-eclipse.yaml",
+     "remote": {
+       "protocol": "rdp",
+       "port": 3389,
++      "parameters": {
++        "security": "rdp",
++        "ignore-cert": "true",
++        "resize-method": "display-update",
++        "disable-audio": "true",
++        "color-depth": "24",
++        "disable-glyph-caching": "true"
++      }
++    }
++  },
++  "geany": {
++    "name": "Geany",
++    "description": "Lightweight C, C++ and Python editor with GCC.",
++    "image": "actaas.local/geany:upv-20261123@sha256:4518d3c99b1048eb996d4194fa13f6f145e5f1d4290aedacf3a5f19540fbfb49",
++    "chartValues": "values-geany.yaml",
++    "remote": {
++      "protocol": "rdp",
++      "port": 3389,
+       "parameters": {
+         "security": "rdp",
+         "ignore-cert": "true",
+diff -ru app-running/chart/templates/_helpers.tpl app-new/chart/templates/_helpers.tpl
+--- app-running/chart/templates/_helpers.tpl	2026-11-17 11:35:02.000000000 +0100
++++ app-new/chart/templates/_helpers.tpl	2026-11-23 19:29:28.451190331 +0100
+@@ -3,7 +3,7 @@
+ {{- if or (not (regexMatch "^[a-z][a-z0-9-]{0,39}$" $user)) (hasSuffix "-" $user) -}}
+ {{- fail "Invalid userName" -}}
+ {{- end -}}
+-{{- if not (has .Values.ideName (list "codeblocks" "vscode" "spyder" "jupyter" "bluej" "eclipse")) -}}
++{{- if not (has .Values.ideName (list "codeblocks" "vscode" "spyder" "jupyter" "bluej" "eclipse" "geany")) -}}
+ {{- fail "Unsupported IDE" -}}
+ {{- end -}}
+ {{- if ne .Values.service.type "ClusterIP" -}}{{- fail "Workstations must use ClusterIP" -}}{{- end -}}
+diff -ru app-running/chart/values-bluej.yaml app-new/chart/values-bluej.yaml
+--- app-running/chart/values-bluej.yaml	2026-11-17 11:35:02.000000000 +0100
++++ app-new/chart/values-bluej.yaml	2026-11-23 19:29:19.239214791 +0100
+@@ -1,5 +1,5 @@
+ ideName: bluej
+-image: {repository: actaas-bluej, tag: "1.0.0"}
++image: {repository: actaas.local/bluej, tag: "upv-20261123@sha256:abdcd79ba4bdff79ae3a41669e5bbfd14a76d451351e36b810712955ffe591fb", pullPolicy: IfNotPresent}
+ resources:
+   requests: {cpu: 100m, memory: 384Mi}
+   limits: {cpu: "2", memory: 1536Mi}
+diff -ru app-running/chart/values-codeblocks.yaml app-new/chart/values-codeblocks.yaml
+--- app-running/chart/values-codeblocks.yaml	2026-11-17 11:35:02.000000000 +0100
++++ app-new/chart/values-codeblocks.yaml	2026-11-23 19:29:19.239214791 +0100
+@@ -1,5 +1,5 @@
+ ideName: codeblocks
+-image: {repository: actaas-codeblocks, tag: "1.0.0"}
++image: {repository: actaas.local/codeblocks, tag: "upv-20261123@sha256:da0a90bf93ca7d1be5ad209b19f8a47f8ff461711ca42e72eca32fda33c41dd1", pullPolicy: IfNotPresent}
+ resources:
+   requests: {cpu: 100m, memory: 256Mi}
+   limits: {cpu: "1", memory: 1024Mi}
+diff -ru app-running/chart/values-eclipse.yaml app-new/chart/values-eclipse.yaml
+--- app-running/chart/values-eclipse.yaml	2026-11-17 11:35:02.000000000 +0100
++++ app-new/chart/values-eclipse.yaml	2026-11-23 19:29:19.239214791 +0100
+@@ -1,5 +1,5 @@
+ ideName: eclipse
+-image: {repository: actaas-eclipse, tag: "1.0.0"}
++image: {repository: actaas.local/eclipse, tag: "upv-20261123@sha256:b937226b15f0b9b9cc1bc191425ba38dc94237dbad52dba0342c9d5f65ec69f2", pullPolicy: IfNotPresent}
+ resources:
+   requests: {cpu: 150m, memory: 512Mi}
+   limits: {cpu: "2", memory: 2048Mi}
+Only in app-new/chart: values-geany.yaml
+diff -ru app-running/chart/values-jupyter.yaml app-new/chart/values-jupyter.yaml
+--- app-running/chart/values-jupyter.yaml	2026-11-17 11:35:02.000000000 +0100
++++ app-new/chart/values-jupyter.yaml	2026-11-23 19:29:19.239214791 +0100
+@@ -1,5 +1,5 @@
+ ideName: jupyter
+-image: {repository: actaas-jupyter, tag: "1.0.0"}
++image: {repository: actaas.local/jupyter, tag: "upv-20261123@sha256:edba37974775a2a1aff7eddca835a0400678bb0da9eff3bd9b4be5507c2fbb7d", pullPolicy: IfNotPresent}
+ resources:
+   requests: {cpu: 100m, memory: 384Mi}
+   limits: {cpu: "2", memory: 1536Mi}
+diff -ru app-running/chart/values-spyder.yaml app-new/chart/values-spyder.yaml
+--- app-running/chart/values-spyder.yaml	2026-11-17 11:35:02.000000000 +0100
++++ app-new/chart/values-spyder.yaml	2026-11-23 19:29:19.239214791 +0100
+@@ -1,5 +1,5 @@
+ ideName: spyder
+-image: {repository: actaas-spyder, tag: "1.0.0"}
++image: {repository: actaas.local/spyder, tag: "upv-20261123@sha256:0471c808f59bc40e62db74d40ea03948fddb69e64cd106b7a7f3cb903b04551d", pullPolicy: IfNotPresent}
+ resources:
+   requests: {cpu: 100m, memory: 384Mi}
+   limits: {cpu: "2", memory: 1536Mi}
+Only in app-new/services: __pycache__
+diff -ru app-running/services/metrics.py app-new/services/metrics.py
+--- app-running/services/metrics.py	2026-11-17 11:35:02.000000000 +0100
++++ app-new/services/metrics.py	2026-11-23 19:24:06.260041700 +0100
+@@ -15,7 +15,7 @@
+ GUAC_FAILURE = Counter("actaas_guacamole_registration_failures_total", "Failed Guacamole registrations", ["ide"])
+ DURATION = Histogram("actaas_workstation_provision_seconds", "Create duration including readiness and registration",
+                      ["ide", "result"], buckets=(1, 5, 10, 30, 60, 120, 240, 600, 1200))
+-for ide in ("codeblocks", "vscode", "spyder", "jupyter", "bluej", "eclipse"):
++for ide in ("codeblocks", "vscode", "spyder", "jupyter", "bluej", "eclipse", "geany"):
+     for counter in (CREATE, CREATE_FAILURE, DELETE, DELETE_FAILURE, RECONCILE, RECONCILE_FAILURE, RESTART, RESTART_FAILURE, GUAC_FAILURE):
+         counter.labels(ide)
+     for result in ("success", "failure"):

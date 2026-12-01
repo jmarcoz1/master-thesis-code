@@ -1,0 +1,10 @@
+# Jenkins plugin lists pin public plugins as artifactId:version.
+# Incremental versions (N.v<hex>) are not credentials.
+title = "ACTaaS"
+
+[allowlist]
+description = "Jenkins plugin version pins"
+paths = [
+  '''(^|/)ansible/roles/jenkins_ci/files/03-plugins-configmap\.yaml$''',
+  '''(^|/)manifests/jenkins-ci/03-plugins-configmap\.yaml$''',
+]

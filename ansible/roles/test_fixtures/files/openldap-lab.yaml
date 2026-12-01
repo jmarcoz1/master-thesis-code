@@ -1,0 +1,50 @@
+# FIXTURE DE PRUEBA (fuera del producto): OpenLDAP del laboratorio (docker/openldap) con la misma estructura que el de la
+# UPV (ou=upvnet, ou=alumno, cn=keycloak de solo lectura). Contraseñas del Secret actaas/openldap-credentials.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openldap
+  namespace: actaas
+  labels: {app: openldap, app.kubernetes.io/part-of: actaas-test-fixture}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: openldap}
+  template:
+    metadata:
+      labels: {app: openldap, app.kubernetes.io/part-of: actaas-test-fixture}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: openldap
+          image: actaas.local/openldap:lab
+          imagePullPolicy: Never
+          envFrom:
+            - secretRef: {name: openldap-credentials}
+          ports:
+            - {name: ldap, containerPort: 389}
+          readinessProbe:
+            tcpSocket: {port: 389}
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/ldap}
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: openldap
+  namespace: actaas
+  labels: {app: openldap, app.kubernetes.io/part-of: actaas-test-fixture}
+spec:
+  type: ClusterIP
+  selector: {app: openldap}
+  ports:
+    - {name: ldap, port: 389, targetPort: ldap}

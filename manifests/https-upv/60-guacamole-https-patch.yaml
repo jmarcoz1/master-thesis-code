@@ -1,0 +1,14 @@
+# PREPARADO, NO APLICADO. Parche estrategico para deploy/guacamole (namespace default).
+# El JWKS sigue por el Service interno (http://keycloak-service:8080), por lo que la JVM
+# de Guacamole no necesita confiar en la CA interna. Solo cambian emisor, URL de
+# autorizacion y redirect URI.
+# Aplicar: kubectl -n default patch deploy guacamole --type strategic --patch-file 60-guacamole-https-patch.yaml
+spec:
+  template:
+    spec:
+      containers:
+        - name: guacamole
+          env:
+            - {name: OPENID_AUTHORIZATION_ENDPOINT, value: "https://158.42.104.51:31443/realms/actaas/protocol/openid-connect/auth"}
+            - {name: OPENID_ISSUER, value: "https://158.42.104.51:31443/realms/actaas"}
+            - {name: OPENID_REDIRECT_URI, value: "https://158.42.104.51:30443/guacamole"}

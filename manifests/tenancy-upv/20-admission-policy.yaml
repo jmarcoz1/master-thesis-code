@@ -1,0 +1,72 @@
+# H3: acota los permisos globales de actaas-tenant-bootstrap (10-bootstrap-rbac.yaml).
+# RBAC no puede limitar "create namespaces" por prefijo; esta ValidatingAdmissionPolicy
+# (admissionregistration.k8s.io/v1, Kubernetes >= 1.30) lo hace para la ServiceAccount
+# del catalogo, de modo que aunque el catalogo quedara comprometido solo puede:
+#   - crear/etiquetar namespaces student-<usuario> con actaas/user=<usuario>;
+#   - crear PVs alias actaas-shared-student-* del NFS compartido aprobado (Retain);
+#   - crear RoleBindings y NetworkPolicies solo dentro de student-*;
+#   - enlazar solo los ClusterRoles actaas-provisioner y actaas-teacher.
+# No afecta a ningun otro usuario ni ServiceAccount (matchConditions).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: actaas-catalogue-tenant-scope
+  labels: {app.kubernetes.io/part-of: actaas}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces, persistentvolumes]
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [rolebindings]
+      - apiGroups: [networking.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [networkpolicies]
+  matchConditions:
+    - name: only-catalogue-serviceaccount
+      expression: "request.userInfo.username == 'system:serviceaccount:actaas:actaas-catalogue'"
+  validations:
+    - expression: >-
+        request.resource.resource != 'namespaces' ||
+        (object.metadata.name.startsWith('student-') &&
+         has(object.metadata.labels) &&
+         'actaas/user' in object.metadata.labels &&
+         object.metadata.name == 'student-' + object.metadata.labels['actaas/user'] &&
+         'app.kubernetes.io/part-of' in object.metadata.labels &&
+         object.metadata.labels['app.kubernetes.io/part-of'] == 'actaas')
+      message: "catalogue may only manage namespaces student-<user> labelled actaas/user=<user>"
+    - expression: >-
+        request.resource.resource != 'persistentvolumes' ||
+        (object.metadata.name.startsWith('actaas-shared-student-') &&
+         object.spec.persistentVolumeReclaimPolicy == 'Retain' &&
+         has(object.spec.csi) && object.spec.csi.driver == 'nfs.csi.k8s.io' &&
+         has(object.spec.csi.volumeAttributes) &&
+         object.spec.csi.volumeAttributes['server'] == 'kubeserver.localdomain' &&
+         object.spec.csi.volumeAttributes['share'] == '/pv' &&
+         object.spec.csi.volumeAttributes['subdir'] == 'pvc-066a3d19-1a3f-43d5-b2de-0d44b42441bf' &&
+         has(object.spec.claimRef) && object.spec.claimRef.namespace.startsWith('student-') &&
+         object.spec.claimRef.name == 'shared-home')
+      message: "catalogue may only create the shared-home NFS alias for student namespaces"
+    - expression: >-
+        request.resource.resource != 'rolebindings' ||
+        (request.namespace.startsWith('student-') &&
+         object.roleRef.kind == 'ClusterRole' &&
+         object.roleRef.name in ['actaas-provisioner', 'actaas-teacher'])
+      message: "catalogue may only bind actaas-provisioner/actaas-teacher inside student-* namespaces"
+    - expression: "request.resource.resource != 'networkpolicies' || request.namespace.startsWith('student-')"
+      message: "catalogue may only manage NetworkPolicies inside student-* namespaces"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: actaas-catalogue-tenant-scope
+  labels: {app.kubernetes.io/part-of: actaas}
+spec:
+  policyName: actaas-catalogue-tenant-scope
+  validationActions: [Deny]

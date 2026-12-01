@@ -1,0 +1,70 @@
+---
+# Proxy TLS de borde actaas-edge (nginx sin privilegios) con sus NodePorts. Si solo cambia el ConfigMap, se hace un
+# reinicio gradual (maxUnavailable 0) para cargarlo, solo con actaas_allow_disruptive.
+- name: Directorio temporal
+  ansible.builtin.tempfile:
+    state: directory
+  register: actaas_edge_tmp
+  check_mode: false
+  changed_when: false
+
+- name: Generar el manifiesto del borde
+  ansible.builtin.template:
+    src: edge.yaml.j2
+    dest: "{{ actaas_edge_tmp.path }}/edge.yaml"
+    mode: "0600"
+  check_mode: false
+  changed_when: false
+
+- name: Configuración nginx en vivo (antes)
+  ansible.builtin.command:
+    argv: [kubectl, -n, actaas, get, cm, actaas-edge-nginx, -o, 'jsonpath={.data.nginx\.conf}']
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_edge_before
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: ConfigMap, Deployment y Service actaas-edge
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_edge_tmp.path }}/edge.yaml"
+    kapply_disruptive: true
+
+- name: Configuración nginx en vivo (después)
+  ansible.builtin.command:
+    argv: [kubectl, -n, actaas, get, cm, actaas-edge-nginx, -o, 'jsonpath={.data.nginx\.conf}']
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_edge_after
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Reinicio gradual del borde para cargar la configuración nueva
+  ansible.builtin.command: kubectl -n actaas rollout restart deploy/actaas-edge
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: true
+  when:
+    - actaas_edge_before.rc == 0
+    - actaas_edge_before.stdout != actaas_edge_after.stdout
+    - actaas_allow_disruptive | bool
+    - not ansible_check_mode
+
+- name: Esperar al borde
+  ansible.builtin.command: kubectl -n actaas rollout status deploy/actaas-edge --timeout=300s
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Borrar el directorio temporal
+  ansible.builtin.file:
+    path: "{{ actaas_edge_tmp.path }}"
+    state: absent
+  check_mode: false
+  changed_when: false

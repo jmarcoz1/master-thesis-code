@@ -1,0 +1,57 @@
+# UPV: use the cluster default StorageClass managed-nfs-storage.
+# Diff vs Minikube: no in-cluster nfs-provisioner, no StorageClass "nfs", no hostPath PVs.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-mysql-nfs
+  namespace: default
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: mysql}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-nfs-storage
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-postgres-nfs
+  namespace: default
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: postgres}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-nfs-storage
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pvc-keycloak-nfs
+  namespace: default
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: keycloak}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-nfs-storage
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shared-home
+  # Su PV dinámico nace con reclaimPolicy Delete; el despliegue lo cambia a Retain justo después de ligarse.
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, actaas/storage-owner: shared}
+spec:
+  accessModes: [ReadWriteMany]
+  storageClassName: managed-nfs-storage
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: openldap-data
+  namespace: actaas
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: openldap}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: managed-nfs-storage
+  resources: {requests: {storage: 1Gi}}

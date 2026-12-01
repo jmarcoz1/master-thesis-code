@@ -1,0 +1,36 @@
+# Scripts de arranque de Jenkins (ConfigMap jenkins-init, montado en /usr/share/jenkins/ref/init.groovy.d).
+# 10-casc-jobs (23-11-2026): JCasC aplica los jobs de Job DSL antes de que Jenkins termine de cargar los jobs del
+# disco, y un job nuevo creado en ese momento (exam-entrega-ALUMNO de un alumno recién dado de alta) queda fuera del
+# mapa de items hasta el siguiente arranque. Al terminar el arranque se comprueba y, si falta alguno, se vuelve a
+# aplicar JCasC. El sufijo .override hace que la imagen copie siempre la versión del ConfigMap a JENKINS_HOME.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jenkins-init
+  namespace: default
+  labels:
+    app: jenkins
+    app.kubernetes.io/part-of: actaas
+data:
+  00-actaas.groovy: |
+    println("ACTaaS Jenkins init: security left to configuration-as-code")
+  10-casc-jobs.groovy.override: |
+    import jenkins.model.Jenkins
+    def j = Jenkins.get()
+    def pending = { ->
+      (new File(j.getRootDir(), 'jobs').listFiles() ?: []).findAll { d ->
+        d.isDirectory() && new File(d, 'config.xml').isFile() && j.getItem(d.getName()) == null
+      }.collect { it.getName() }
+    }
+    def missing = pending()
+    if (missing) {
+      println('ACTaaS init: jobs fuera del mapa ' + missing + '; se vuelve a aplicar JCasC')
+      try {
+        io.jenkins.plugins.casc.ConfigurationAsCode.get().configure()
+      } catch (Exception e) {
+        println('ACTaaS init: JCasC no se pudo volver a aplicar: ' + e.getClass().getName())
+      }
+      println('ACTaaS init: tras JCasC siguen fuera ' + pending())
+    } else {
+      println('ACTaaS init: todos los jobs del disco están cargados')
+    }

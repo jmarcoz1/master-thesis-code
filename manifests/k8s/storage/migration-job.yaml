@@ -1,0 +1,51 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: actaas-nfs-migration
+  labels: {app.kubernetes.io/part-of: actaas}
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: busybox:1.36
+          command: ["sh", "-ec"]
+          args:
+            - |
+              for name in mysql postgres geany jupyter spyder jenkins keycloak; do
+                old="/legacy/$name"
+                new="/nfs/$name"
+                if [ -d "$old" ]; then
+                  cp -a "$old/." "$new/"
+                fi
+                touch "$new/.actaas-nfs-migrated"
+                echo "Migrated $name"
+              done
+          volumeMounts:
+            - {name: legacy, mountPath: /legacy, readOnly: true}
+            - {name: mysql, mountPath: /nfs/mysql}
+            - {name: postgres, mountPath: /nfs/postgres}
+            - {name: geany, mountPath: /nfs/geany}
+            - {name: jupyter, mountPath: /nfs/jupyter}
+            - {name: spyder, mountPath: /nfs/spyder}
+            - {name: jenkins, mountPath: /nfs/jenkins}
+            - {name: keycloak, mountPath: /nfs/keycloak}
+      volumes:
+        - name: legacy
+          hostPath: {path: /data/actaas, type: Directory}
+        - name: mysql
+          persistentVolumeClaim: {claimName: pvc-mysql-nfs}
+        - name: postgres
+          persistentVolumeClaim: {claimName: pvc-postgres-nfs}
+        - name: geany
+          persistentVolumeClaim: {claimName: pvc-geany-nfs}
+        - name: jupyter
+          persistentVolumeClaim: {claimName: pvc-jupyter-nfs}
+        - name: spyder
+          persistentVolumeClaim: {claimName: pvc-spyder-nfs}
+        - name: jenkins
+          persistentVolumeClaim: {claimName: pvc-jenkins-nfs}
+        - name: keycloak
+          persistentVolumeClaim: {claimName: pvc-keycloak-nfs}

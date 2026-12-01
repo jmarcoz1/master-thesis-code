@@ -1,0 +1,42 @@
+---
+# Namespaces de la plataforma y Secrets generados (solo los que faltan; nunca se imprimen ni se rotan).
+- name: Namespaces actaas y monitoring
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for ns in actaas monitoring; do
+      kubectl get ns "$ns" -o name >/dev/null 2>&1 && continue
+      if [ "{{ ansible_check_mode }}" = "True" ]; then echo "pendiente ns/$ns"; else
+        kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f - >/dev/null; echo "creado ns/$ns"; fi
+    done
+  args:
+    executable: /bin/bash
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_ns
+  changed_when: actaas_ns.stdout | length > 0
+  check_mode: false
+
+- name: Secrets de la plataforma (comprobación)
+  ansible.builtin.command: python3 {{ (role_path ~ '/files/ensure-secrets.py') | quote }} --check --initdb {{ (role_path ~ '/files/initdb.sql') | quote }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+    ACTAAS_CREDENTIALS_FILE: "{{ actaas_credentials_file }}"
+  register: actaas_secrets_check
+  changed_when: "'cambios pendientes: 0' not in actaas_secrets_check.stdout"
+  check_mode: false
+  no_log: "{{ actaas_no_log | bool }}"
+  when: ansible_check_mode
+
+- name: Secrets de la plataforma (crear los que faltan)
+  ansible.builtin.command: python3 {{ (role_path ~ '/files/ensure-secrets.py') | quote }} --initdb {{ (role_path ~ '/files/initdb.sql') | quote }}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+    ACTAAS_CREDENTIALS_FILE: "{{ actaas_credentials_file }}"
+  register: actaas_secrets_apply
+  changed_when: "'secrets creados: 0' not in actaas_secrets_apply.stdout"
+  no_log: "{{ actaas_no_log | bool }}"
+  when: not ansible_check_mode
+
+- name: Resumen de Secrets (solo nombres)
+  ansible.builtin.debug:
+    msg: "{{ ((actaas_secrets_check.stdout_lines | default([])) + (actaas_secrets_apply.stdout_lines | default([]))) | select('match', '^(creado|pendiente|cambios)') | list }}"

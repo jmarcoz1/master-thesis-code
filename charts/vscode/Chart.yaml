@@ -1,0 +1,6 @@
+apiVersion: v2
+name: vscode
+description: Victoria's VS Code desktop adapted for ACTaaS dynamic workstations.
+type: application
+version: 0.2.0
+appVersion: "day2"

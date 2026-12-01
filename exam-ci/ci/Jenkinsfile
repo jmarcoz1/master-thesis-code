@@ -1,0 +1,236 @@
+// ACTaaS: corrección automática de exámenes.
+// Para cada alumno: clona su repositorio completo desde Gitea, valida la estructura, ejecuta las pruebas
+// oficiales de la plantilla del profesor, publica el JUnit en Jenkins y las métricas en el Pushgateway.
+// Resultado del build: SUCCESS si todos aprueban, UNSTABLE si alguno suspende, FAILURE si falla la integridad de
+// las pruebas.
+//
+// Integridad de las pruebas (27-11-2026). Referencia: huella sha256 de tests/ en el commit exacto de la plantilla del
+// profesor en Gitea (examenes/exam-EXAM-template), leída de los objetos de Git con ci/verify-tests-hash.sh. El
+// corrector (grade.py o run-tests-c) calcula la misma huella sobre la carpeta que ejecuta, justo antes de ejecutarla y
+// otra vez al terminar, y sale con 3 si no coincide; el build termina entonces en FAILURE y ese alumno no recibe nota
+// ni métricas. Las pruebas del repositorio del alumno nunca se ejecutan, pero si difieren de la referencia o la rama
+// corregida cambia tests/ respecto a main, se avisa. Se archivan tests-integrity/ y reports/*/tests-integrity.json.
+
+def GITEA = 'http://gitea-http.git.svc.cluster.local:3000'
+def PUSHGATEWAY = 'http://pushgateway.monitoring.svc.cluster.local:9091'
+def PYTHON_IMAGE = 'python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b'
+// Corrector de C (exam-ci/grader-c): gcc + bc + pruebas de grycap/ACTaaS P1/Face; importada en los workers por digest.
+def GRADER_C_IMAGE = 'actaas.local/exam-grader-c:upv-20261127@sha256:d55afa129df3239c627b06a82461c1da5ed4450b42176908511964534d250f9a'
+// Lenguaje de cada examen (el corrector lo contrasta con language en el exam.yaml de la plantilla). Por defecto, python.
+def EXAM_LANGUAGES = [p1face: 'c']
+def INTEGRITY_EXIT = 3
+
+def exam = (params.EXAM ?: 'fibonacci').trim()
+def students = (params.STUDENTS ?: '').trim().split(/[\s,]+/).findAll { it } as List
+// BRANCH: rama de los repositorios de alumno que se corrige (main en la corrección manual,
+// entrega cuando el build lo lanza el webhook de Gitea desde el job exam-entrega).
+def branch = (params.BRANCH ?: 'main').trim()
+if (!(exam ==~ /[a-z0-9-]+/) || students.any { !(it ==~ /[a-z0-9-]+/) } || !(branch ==~ /[A-Za-z0-9._-]+/)) {
+  error('EXAM, STUDENTS y BRANCH solo admiten letras, dígitos, guiones (y puntos o guiones bajos en BRANCH)')
+}
+if (students.isEmpty()) { error('No hay alumnos que corregir') }
+def language = EXAM_LANGUAGES[exam] ?: 'python'
+
+// La retención de builds y los parámetros los define el seed de Job DSL (JCasC); no se usa properties() aquí.
+
+podTemplate(yaml: """
+apiVersion: v1
+kind: Pod
+metadata:
+  labels:
+    app.kubernetes.io/part-of: actaas
+    app.kubernetes.io/component: jenkins-agent
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: jnlp
+      resources:
+        requests: {cpu: 250m, memory: 256Mi}
+        limits: {cpu: 500m, memory: 512Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+""" + (language == 'c' ? """    - name: grader-c
+      image: ${GRADER_C_IMAGE}
+      imagePullPolicy: IfNotPresent
+      command: [sleep]
+      args: [infinity]
+      env:
+        - {name: HOME, value: /home/jenkins/agent}
+      resources:
+        requests: {cpu: 250m, memory: 128Mi}
+        limits: {cpu: "1", memory: 512Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+""" : """    - name: python
+      image: ${PYTHON_IMAGE}
+      command: [sleep]
+      args: [infinity]
+      env:
+        - {name: HOME, value: /home/jenkins/agent}
+        - {name: PIP_DISABLE_PIP_VERSION_CHECK, value: "1"}
+        - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+      resources:
+        requests: {cpu: 250m, memory: 128Mi}
+        limits: {cpu: "1", memory: 512Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+""")) {
+  node(POD_LABEL) {
+    def templateCommit = ''
+    def testsSha = ''
+    def reference = [:]
+    stage('Preparar') {
+      // "checkout scm" necesita workflow-multibranch, que no se instala (avisos de seguridad sin corrección para
+      // el core 2.541.3); se clona el repositorio del corrector explícitamente.
+      dir('ci') {
+        git url: "${GITEA}/examenes/actaas-exam-ci.git", branch: 'main', credentialsId: 'gitea-ci'
+      }
+      dir('template') {
+        git url: "${GITEA}/examenes/exam-${exam}-template.git", branch: 'main', credentialsId: 'gitea-ci'
+      }
+      // Referencia de las pruebas: tests/ en el commit de la plantilla que se acaba de clonar (objetos de Git).
+      templateCommit = sh(returnStdout: true, script: 'git -C template rev-parse HEAD').trim()
+      def refRc = sh(returnStatus: true, script: """
+        mkdir -p tests-integrity
+        bash ci/verify-tests-hash.sh --repo template --commit ${templateCommit} --path tests --label referencia \
+          --json tests-integrity/reference.json --env tests-integrity/reference.env
+      """)
+      if (refRc != 0) {
+        error("INTEGRIDAD DE LAS PRUEBAS: no se pudo calcular la referencia de tests/ en exam-${exam}-template@${templateCommit} (código ${refRc})")
+      }
+      for (line in readFile('tests-integrity/reference.env').split('\n')) {
+        def i = line.indexOf('=')
+        if (i > 0) { reference[line.substring(0, i)] = line.substring(i + 1) }
+      }
+      testsSha = reference['tree_sha256']
+      echo "Pruebas de referencia: exam-${exam}-template@${templateCommit} tests/, ${reference['files']} archivos, sha256 ${testsSha} (md5 ${reference['tree_md5']})"
+      if (language == 'c') {
+        container('grader-c') { sh 'gcc --version | head -1 && cat /var/tmp/education/ACTaaS/COMMIT' }
+      } else {
+        container('python') {
+          sh 'python3 --version && python3 -m venv .venv && .venv/bin/pip install -q -r ci/requirements.txt'
+        }
+      }
+    }
+
+    def results = [:]
+    def studentTests = [:]
+    def integrityFailures = []
+    def branches = [:]
+    for (s in students) {
+      def student = s
+      branches[student] = {
+        stage("Alumno ${student}") {
+          def cloned = true
+          dir("students/${student}") {
+            deleteDir()
+            try {
+              git url: "${GITEA}/examenes/${exam}-${student}.git", branch: branch, credentialsId: 'gitea-ci'
+            } catch (err) {
+              cloned = false
+              echo "No se pudo clonar el repositorio de ${student}: ${err.getMessage()}"
+            }
+          }
+          if (!cloned) { sh "rm -rf students/${student}" }
+          if (cloned) {
+            // Las pruebas del repositorio del alumno no se ejecutan nunca; solo se comprueba si las ha cambiado.
+            def st = sh(returnStatus: true, script: """
+              bash ci/verify-tests-hash.sh --quiet --dir students/${student}/tests --expect ${testsSha} \
+                --label 'tests/ del alumno ${student}' --json tests-integrity/alumno-${student}.json
+            """)
+            def state = (st == 0) ? 'identicas' : (st == 3) ? 'modificadas' : (st == 4) ? 'ausentes' : 'no admitidas'
+            def changed = ''
+            if (branch != 'main') {
+              changed = sh(returnStdout: true, script: "git -C students/${student} diff --name-only origin/main...HEAD -- tests 2>/dev/null || true").trim()
+            }
+            studentTests[student] = state + (changed ? " (la rama ${branch} cambia: ${changed.replace('\n', ', ')})" : '')
+            if (state == 'modificadas' || state == 'no admitidas' || changed) {
+              echo "AVISO ${student}: tests/ del repositorio del alumno ${studentTests[student]}; no se usan, se ejecutan las de la plantilla"
+            }
+          } else {
+            studentTests[student] = 'repositorio no clonado'
+          }
+          def rc = 1
+          if (language == 'c') {
+            // Mismo contrato que grade.py: reports/<alumno>/junit.xml y result.json; 0 aprueba, 1 suspende.
+            container('grader-c') {
+              rc = sh(returnStatus: true, script: """
+                bash ci/run-tests-c --exam ${exam} --student ${student} \
+                  --student-dir students/${student} --template-dir template \
+                  --out reports/${student} --build ${env.BUILD_NUMBER} --pushgateway ${PUSHGATEWAY} \
+                  --expected-tests-sha256 ${testsSha}
+              """)
+            }
+          } else {
+            container('python') {
+              rc = sh(returnStatus: true, script: """
+                .venv/bin/python ci/grade.py --exam ${exam} --student ${student} \
+                  --student-dir students/${student} --template-dir template \
+                  --out reports/${student} --build ${env.BUILD_NUMBER} --pushgateway ${PUSHGATEWAY} \
+                  --expected-tests-sha256 ${testsSha}
+              """)
+            }
+          }
+          junit testResults: "reports/${student}/junit.xml", allowEmptyResults: false
+          if (rc == INTEGRITY_EXIT) {
+            results[student] = 'SIN_NOTA_INTEGRIDAD'
+            integrityFailures << student
+          } else {
+            results[student] = (rc == 0) ? 'APROBADO' : 'SUSPENSO'
+            if (rc != 0) { unstable("${student}: SUSPENSO") }
+          }
+        }
+      }
+    }
+    parallel branches
+
+    stage('Resumen') {
+      def overall = integrityFailures ? 'FALLO' : 'COINCIDE'
+      def txt = "Integridad de las pruebas, build ${env.BUILD_NUMBER} (${env.JOB_NAME})\n" +
+        "Plantilla: examenes/exam-${exam}-template, commit ${templateCommit}, carpeta tests/\n" +
+        "Referencia: ${reference['files']} archivos, sha256 de árbol ${testsSha}, md5 ${reference['tree_md5']}\n" +
+        "Lenguaje: ${language}; rama corregida: ${branch}\nResultado: ${overall}\n"
+      def js = "{\n  \"build\": \"${env.BUILD_NUMBER}\",\n  \"job\": \"${env.JOB_NAME}\",\n  \"exam\": \"${exam}\",\n" +
+        "  \"language\": \"${language}\",\n  \"branch\": \"${branch}\",\n  \"template_repo\": \"examenes/exam-${exam}-template\",\n" +
+        "  \"template_commit\": \"${templateCommit}\",\n  \"reference\": " + readFile('tests-integrity/reference.json').trim() +
+        ",\n  \"students\": {"
+      def sep = ''
+      for (s in students) {
+        def f = "reports/${s}/tests-integrity.json"
+        def executed = fileExists(f) ? readFile(f).trim() : 'null'
+        def exSha = fileExists(f) ? sh(returnStdout: true, script: "sed -n 's/.*\"executed_tree_sha256\": \"\\([0-9a-f]*\\)\".*/\\1/p' ${f} | head -1").trim() : ''
+        def res = fileExists(f) ? sh(returnStdout: true, script: "sed -n 's/.*\"result\": \"\\([A-Z_]*\\)\".*/\\1/p' ${f} | head -1").trim() : 'SIN_EJECUCION'
+        txt += "${s}: ${results[s]}; pruebas ejecutadas sha256 ${exSha ?: '-'} (${res}); tests/ del alumno: ${studentTests[s]}\n"
+        js += "${sep}\n    \"${s}\": {\"verdict\": \"${results[s]}\", \"student_repo_tests\": \"${studentTests[s]}\", \"executed\": ${executed}}"
+        sep = ','
+      }
+      js += "\n  },\n  \"result\": \"${overall}\"\n}\n"
+      writeFile file: 'tests-integrity/tests-integrity.txt', text: txt
+      writeFile file: 'tests-integrity/tests-integrity.json', text: js
+      echo txt
+      archiveArtifacts artifacts: 'reports/*/junit.xml,reports/*/result.json,reports/*/tests-integrity.json,tests-integrity/*', allowEmptyArchive: true
+      results.each { k, v -> echo "${k}: ${v}" }
+      // Los builds lanzados por el webhook se ejecutan sin usuario y no pueden leer el registro del build:
+      // en ese caso no se pone la descripción, pero el resultado (JUnit, métricas, estado) no cambia.
+      try {
+        currentBuild.description = results.collect { k, v -> "${k}=${v}" }.join(' ') + " (rama ${branch}); pruebas sha256 " +
+          testsSha.substring(0, 12) + " " + overall +
+          (studentTests.findAll { k, v -> !v.startsWith('identicas') && !v.startsWith('ausentes') }.collect { k, v -> "; tests/ de ${k} ${v}" }.join(''))
+      } catch (err) {
+        echo "Descripción del build no actualizada: ${err.getMessage()}"
+      }
+      if (integrityFailures) {
+        error("INTEGRIDAD DE LAS PRUEBAS: las pruebas ejecutadas no coinciden con tests/ de exam-${exam}-template@${templateCommit} (sha256 ${testsSha}) para ${integrityFailures.join(', ')}; build marcado como FAILURE")
+      }
+    }
+  }
+}

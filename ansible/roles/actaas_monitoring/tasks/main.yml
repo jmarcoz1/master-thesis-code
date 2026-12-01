@@ -1,0 +1,125 @@
+---
+# kube-prometheus-stack (Helm) con los valores encadenados en la UPV (values, values-persist, values-sso y
+# values-internal-services), más ServiceMonitor, reglas y paneles (apply-monitoring-extras.py). Idempotente: solo se
+# ejecuta helm upgrade si cambian la versión del chart o los valores de usuario.
+- name: Directorio temporal
+  ansible.builtin.tempfile:
+    state: directory
+  register: actaas_mon_tmp
+  check_mode: false
+  changed_when: false
+
+- name: Valores deseados
+  ansible.builtin.set_fact:
+    actaas_mon_values: >-
+      {{ lookup('template', 'values.yaml.j2') | from_yaml
+         | combine(lookup('template', 'values-persist.yaml.j2') | from_yaml, recursive=True)
+         | combine(lookup('template', 'values-sso.yaml.j2') | from_yaml, recursive=True)
+         | combine(lookup('template', 'values-internal-services.yaml.j2') | from_yaml, recursive=True) }}
+
+- name: Escribir los valores combinados
+  ansible.builtin.copy:
+    content: "{{ actaas_mon_values | to_nice_yaml(indent=2) }}"
+    dest: "{{ actaas_mon_tmp.path }}/values.yaml"
+    mode: "0600"
+  check_mode: false
+  changed_when: false
+
+- name: Release en vivo (solo lectura)
+  ansible.builtin.command: helm -n monitoring list --filter ^{{ actaas_monitoring_release }}$ -o json
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_mon_list
+  changed_when: false
+  check_mode: false
+
+- name: Valores de usuario en vivo (solo lectura)
+  ansible.builtin.command: helm -n monitoring get values {{ actaas_monitoring_release }} -o json
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_mon_live
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "Diferencias: release {{ actaas_monitoring_release }}"
+  ansible.builtin.debug:
+    msg: >-
+      chart en vivo={{ (actaas_mon_list.stdout | from_json | first | default({})).chart | default('ninguno') }}
+      deseado=kube-prometheus-stack-{{ actaas_monitoring_chart_version }};
+      valores iguales={{ actaas_mon_same_values }}
+  vars:
+    actaas_mon_same_values: "{{ actaas_mon_live.rc == 0 and (actaas_mon_live.stdout | from_json) == actaas_mon_values }}"
+  register: actaas_mon_diff
+  changed_when: >-
+    (actaas_mon_list.stdout | from_json | length == 0) or
+    ((actaas_mon_list.stdout | from_json | first).chart != 'kube-prometheus-stack-' ~ actaas_monitoring_chart_version) or
+    not actaas_mon_same_values | bool
+
+- name: Repositorio de Helm prometheus-community
+  ansible.builtin.shell: |
+    helm repo list -o json 2>/dev/null | grep -q '"prometheus-community"' && exit 0
+    helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null && echo added
+  register: actaas_mon_repo
+  changed_when: "'added' in actaas_mon_repo.stdout"
+  when: actaas_mon_diff is changed and not ansible_check_mode
+
+- name: "Aviso: monitorización no actualizada"
+  ansible.builtin.debug:
+    msg: "La release tiene diferencias y reinicia Grafana o Prometheus; no se aplica con actaas_allow_disruptive=false."
+  when: actaas_mon_diff is changed and not actaas_allow_disruptive | bool and (actaas_mon_list.stdout | from_json | length > 0)
+
+- name: helm upgrade --install
+  ansible.builtin.command:
+    argv: [helm, upgrade, --install, "{{ actaas_monitoring_release }}", prometheus-community/kube-prometheus-stack,
+           --version, "{{ actaas_monitoring_chart_version }}", --namespace, monitoring,
+           -f, "{{ actaas_mon_tmp.path }}/values.yaml", --wait, --timeout, 15m]
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  changed_when: true
+  when:
+    - actaas_mon_diff is changed
+    - not ansible_check_mode
+    - (actaas_allow_disruptive | bool) or (actaas_mon_list.stdout | from_json | length == 0)
+
+- name: Paneles de Grafana (dashboards.py)
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - |
+        import importlib.util, json, sys
+        spec = importlib.util.spec_from_file_location("dashboards", sys.argv[1])
+        mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+        print(json.dumps(mod.configmaps("monitoring")))
+      - "{{ role_path }}/files/dashboards.py"
+  register: actaas_mon_dash
+  changed_when: false
+  check_mode: false
+
+- name: Manifiesto de extras (ServiceMonitor, reglas y paneles)
+  ansible.builtin.copy:
+    content: >-
+      {{ {'apiVersion': 'v1', 'kind': 'List',
+          'items': (lookup('file', role_path ~ '/files/resources.yaml') | from_yaml_all | select | list
+                    | map('combine', {'metadata': {'namespace': 'monitoring'}}, recursive=True) | list)
+                   + (actaas_mon_dash.stdout | from_json)} | to_json }}
+    dest: "{{ actaas_mon_tmp.path }}/extras.json"
+    mode: "0600"
+  check_mode: false
+  changed_when: false
+
+- name: Extras de monitorización
+  ansible.builtin.include_role:
+    name: preflight
+    tasks_from: kapply
+  vars:
+    kapply_file: "{{ actaas_mon_tmp.path }}/extras.json"
+  when: (actaas_mon_list.stdout | from_json | length > 0) or not ansible_check_mode
+
+- name: Borrar el directorio temporal
+  ansible.builtin.file:
+    path: "{{ actaas_mon_tmp.path }}"
+    state: absent
+  check_mode: false
+  changed_when: false

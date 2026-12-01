@@ -1,0 +1,4 @@
+---
+# Un cambio solo en los ConfigMaps no reinicia el pod. Con jenkins_restart=true (y actaas_allow_disruptive=true)
+# se fuerza un reinicio para que el init container sincronice los plugins y JCasC se vuelva a leer.
+jenkins_restart: false

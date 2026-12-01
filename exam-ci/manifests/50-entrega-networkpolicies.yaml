@@ -1,0 +1,53 @@
+# Entregas por push: Gitea publicado en el proxy de borde (31447), login de alumnos contra OpenLDAP
+# y webhook de Gitea hacia el controlador Jenkins. Complementa 30-networkpolicies.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gitea-from-edge, namespace: git, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: gitea}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: actaas}}
+          podSelector: {matchLabels: {app: actaas-edge}}
+      ports: [{protocol: TCP, port: 3000}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: gitea-egress-ldap-jenkins, namespace: git, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: gitea}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: actaas}}
+          podSelector: {matchLabels: {app: openldap}}
+      ports: [{protocol: TCP, port: 389}]
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: default}}
+          podSelector: {matchLabels: {app: jenkins}}
+      ports: [{protocol: TCP, port: 8080}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: openldap-from-gitea, namespace: actaas, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: openldap}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: git}}
+          podSelector: {matchLabels: {app: gitea}}
+      ports: [{protocol: TCP, port: 389}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: jenkins-from-gitea, namespace: default, labels: {app.kubernetes.io/part-of: actaas}}
+spec:
+  podSelector: {matchLabels: {app: jenkins}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: git}}
+          podSelector: {matchLabels: {app: gitea}}
+      ports: [{protocol: TCP, port: 8080}]

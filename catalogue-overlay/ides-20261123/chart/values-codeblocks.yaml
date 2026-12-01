@@ -1,0 +1,5 @@
+ideName: codeblocks
+image: {repository: actaas.local/codeblocks, tag: "upv-20261123@sha256:da0a90bf93ca7d1be5ad209b19f8a47f8ff461711ca42e72eca32fda33c41dd1", pullPolicy: IfNotPresent}
+resources:
+  requests: {cpu: 100m, memory: 256Mi}
+  limits: {cpu: "1", memory: 1024Mi}

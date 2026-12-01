@@ -1,0 +1,87 @@
+# Kubeapps 2.12.1 (chart bitnami/kubeapps 18.0.1) para ACTaaS UPV. Imágenes de origen fijadas por digest
+# (las de bitnami/kubeapps-* ya no se publican: se usan las de kubeapps/* y bitnamilegacy/*).
+# Acceso: actaas-edge 31448 (TLS de la PKI) -> authProxy del chart (oauth2-proxy como sidecar del frontend, cliente
+# Keycloak kubeapps, grupos profesor/teachers). El ID token del profesor (audiencias kubeapps y kubernetes) va en la
+# cabecera Authorization y Kubeapps actúa ante la API con el RBAC de oidc:<usuario> (27-11-2026; antes, cuenta común).
+global:
+  security: {allowInsecureImages: true}   # imágenes no bitnami, fijadas por digest
+fullnameOverride: kubeapps
+packaging:
+  helm: {enabled: true}
+  carvel: {enabled: false}
+  flux: {enabled: false}
+frontend:
+  image: {registry: docker.io, repository: bitnamilegacy/nginx, tag: 1.28.0-debian-12-r0, digest: "sha256:eaf9066e86f6caced6b42c18beda52e00cb6ec8bb06be8dfa28f74c4d6533006"}
+  replicaCount: 1
+  resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 250m, memory: 64Mi}}
+  networkPolicy: {enabled: false}
+  pdb: {create: false}
+  extraVolumes: [{name: actaas-auth-ca, configMap: {name: actaas-auth-ca}}]   # CA de Keycloak para el authProxy
+  updateStrategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 1, maxUnavailable: 0}}
+dashboard:
+  image: {registry: docker.io, repository: kubeapps/dashboard, tag: v2.12.1, digest: "sha256:ed1f78e644460c2384330a2c242871b0381829104f47f19b4a9b7a68608d8b32"}
+  replicaCount: 1
+  resources: {requests: {cpu: 10m, memory: 16Mi}, limits: {cpu: 250m, memory: 64Mi}}
+  networkPolicy: {enabled: false}
+  pdb: {create: false}
+apprepository:
+  image: {registry: docker.io, repository: kubeapps/apprepository-controller, tag: v2.12.1, digest: "sha256:bc21373bd227873e64c351273b4feab5cdb0722bd50ec20b2b9001af4b0d8c84"}
+  syncImage: {registry: docker.io, repository: kubeapps/asset-syncer, tag: v2.12.1, digest: "sha256:1b8bac9023ec782602a2d701d6cbde039a8faa0f615f5bcf3fc2199b17416e6a"}
+  initialRepos:
+    - name: victoria-ides
+      url: http://kubeapps-charts.kubeapps.svc.cluster.local:8080
+  crontab: "*/30 * * * *"
+  resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {cpu: 250m, memory: 128Mi}}
+  networkPolicy: {enabled: false}
+  pdb: {create: false}
+authProxy:
+  enabled: true
+  external: false           # sidecar del frontend; el Service kubeapps apunta a su puerto 3000
+  image: {registry: quay.io, repository: oauth2-proxy/oauth2-proxy, tag: v7.15.0, digest: "sha256:d963570b1f7e399bc42caace45433aab09e7ae76de5610fde97ba32029b6150a"}
+  skipKubeappsLoginPage: true
+  provider: keycloak-oidc
+  existingOauth2Secret: kubeapps-oauth2   # clientID, clientSecret y cookieSecret (rol actaas_kubeapps)
+  scope: "openid profile email"
+  emailDomain: "*"
+  cookieRefresh: 4m          # el ID token dura 5 min y la API lo valida en cada llamada
+  # Salida: cierra la sesión de oauth2-proxy y la SSO de Keycloak (backend-logout con id_token_hint y end_session).
+  oauthLogoutURI: "/oauth2/sign_out?rd=https%3A%2F%2F158.42.104.51%3A31443%2Frealms%2Factaas%2Fprotocol%2Fopenid-connect%2Flogout%3Fclient_id%3Dkubeapps%26post_logout_redirect_uri%3Dhttps%253A%252F%252F158.42.104.51%253A31448%252F"
+  extraFlags:
+    - --oidc-issuer-url=https://158.42.104.51:31443/realms/actaas
+    - --provider-ca-file=/ca/ca.crt
+    - --redirect-url=https://158.42.104.51:31448/oauth2/callback
+    - --allowed-group=profesor
+    - --allowed-group=teachers
+    - --code-challenge-method=S256
+    - --cookie-name=__Secure-kubeapps
+    - --cookie-secure=true
+    - --cookie-httponly=true
+    - --cookie-samesite=lax
+    - --cookie-expire=1h
+    - --set-authorization-header=true
+    - --skip-provider-button=true
+    - --reverse-proxy=true
+    - --whitelist-domain=158.42.104.51:31448
+    - --whitelist-domain=158.42.104.51:31443
+    - --backend-logout-url=https://158.42.104.51:31443/realms/actaas/protocol/openid-connect/logout?id_token_hint={id_token}
+    - --request-logging=false
+    - --silence-ping-logging=true
+  extraVolumeMounts: [{name: actaas-auth-ca, mountPath: /ca, readOnly: true}]
+  resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {cpu: 250m, memory: 128Mi}}
+pinnipedProxy: {enabled: false}
+ociCatalog: {enabled: false}
+kubeappsapis:
+  image: {registry: docker.io, repository: kubeapps/kubeapps-apis, tag: v2.12.1, digest: "sha256:38d5d63b2d06bfa0e458a023bb17d5358648a2974ce7f21fd20d7591596dc86c"}
+  replicaCount: 1
+  resources: {requests: {cpu: 25m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+  networkPolicy: {enabled: false}
+  pdb: {create: false}
+postgresql:
+  image: {registry: docker.io, repository: bitnamilegacy/postgresql, tag: 17.4.0-debian-12-r19, digest: "sha256:ee4a4905642645dbf947a9990eb121eb8fbd06703549f358b5b2ad73eb2973c4"}
+  auth: {existingSecret: kubeapps-postgresql}
+  primary:
+    persistence: {enabled: false}   # caché de los índices de repositorios; se regenera al sincronizar
+    resources: {requests: {cpu: 25m, memory: 64Mi}, limits: {cpu: 500m, memory: 256Mi}}
+    networkPolicy: {enabled: false}
+    pdb: {create: false}
+redis: {enabled: false}

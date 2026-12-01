@@ -1,0 +1,18 @@
+# Valores del chart jupyter (adaptado de Victoria López Servera para ACTaaS UPV).
+# podName: nombre del alumno (obligatorio, minúsculas, cifras y guiones). ip_server ya no se usa: el home es un PVC.
+podName: ""
+image:
+  repository: actaas.local/jupyter
+  tag: "upv-20261123@sha256:edba37974775a2a1aff7eddca835a0400678bb0da9eff3bd9b4be5507c2fbb7d"
+  pullPolicy: IfNotPresent
+storage:
+  storageClass: managed-nfs-storage
+  size: 1Gi
+# Carpeta compartida del curso en /shared_home, siempre en solo lectura (no hay valor para hacerla escribible).
+# El PVC lo crea el despliegue de ACTaaS en kubeapps-apps (rol actaas_kubeapps).
+sharedHome:
+  enabled: true
+  claimName: shared-home
+resources:
+  requests: {cpu: 100m, memory: 384Mi}
+  limits: {cpu: "2", memory: 1536Mi}

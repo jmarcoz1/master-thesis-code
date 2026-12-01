@@ -1,0 +1,120 @@
+---
+# Imágenes propias fijadas por digest, sin registro. Comprobación de solo lectura en el estado de los nodos
+# (status.images); la carga solo se hace si falta y actaas_images_import=true.
+#   Minikube: minikube image load + referencia nombre@sha256 en containerd.
+#   UPV:      scripts/images/import-image-pinned.sh (pods privilegiados en los workers indicados en actaas_image_nodes).
+- name: Imágenes presentes en los nodos (solo lectura)
+  ansible.builtin.command: kubectl get nodes -o jsonpath={.items[*].status.images[*].names}
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  register: actaas_images_nodes
+  changed_when: false
+  check_mode: false
+
+- name: Imágenes que faltan
+  ansible.builtin.set_fact:
+    actaas_images_missing: >-
+      {{ actaas_images | rejectattr('digest', 'in', actaas_images_nodes.stdout) | list }}
+
+- name: Estado de las imágenes
+  ansible.builtin.debug:
+    msg: "faltan: {{ actaas_images_missing | map(attribute='ref') | list }}"
+  changed_when: actaas_images_missing | length > 0
+
+- name: "Aviso: imágenes ausentes sin importación"
+  ansible.builtin.debug:
+    msg: "Faltan imágenes y actaas_images_import=false; se importan con scripts/images/import-image-pinned.sh."
+  when: actaas_images_missing | length > 0 and not actaas_images_import | bool
+
+- name: Comprobar los ficheros de imagen y su sha256
+  ansible.builtin.stat:
+    path: "{{ actaas_images_dir }}/{{ item.file }}"
+    checksum_algorithm: sha256
+  loop: "{{ actaas_images_missing }}"
+  register: actaas_images_stat
+  when: actaas_images_import | bool
+
+- name: Exigir los ficheros
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: "Falta {{ item.item.file }} en {{ actaas_images_dir }}"
+  loop: "{{ actaas_images_stat.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.file | default('') }}"
+  when: actaas_images_import | bool
+
+- name: Cargar en Minikube (descomprimir a un temporal, minikube image load, referencia por digest)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    T=$(mktemp -d)
+    trap 'rm -rf "$T"' EXIT
+    gunzip -c {{ (actaas_images_dir ~ '/' ~ item.file) | quote }} > "$T/image.tar"
+    minikube -p {{ actaas_minikube_profile }} image load "$T/image.tar"
+    minikube -p {{ actaas_minikube_profile }} ssh -- sudo ctr -n k8s.io images tag --force \
+      {{ item.ref }} {{ item.ref.split(':')[0:-1] | join(':') }}@{{ item.digest }}
+    minikube -p {{ actaas_minikube_profile }} ssh -- sudo ctr -n k8s.io images ls -q | grep -F {{ item.digest }}
+  args:
+    executable: /bin/bash
+  loop: "{{ actaas_images_missing | rejectattr('oci_ide', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.ref }}"
+  changed_when: true
+  when:
+    - actaas_platform == 'minikube'
+    - actaas_images_import | bool
+    - not ansible_check_mode
+
+- name: Importar en los workers de la UPV (pods privilegiados; solo con actaas_images_import)
+  ansible.builtin.command:
+    argv: "{{ ['bash', actaas_import_script,
+              actaas_images_dir ~ '/' ~ item.file, item.ref] + actaas_image_nodes }}"
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  loop: "{{ actaas_images_missing | rejectattr('oci_ide', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.ref }}"
+  changed_when: true
+  when:
+    - actaas_platform != 'minikube'
+    - actaas_images_import | bool
+    - actaas_image_nodes | length > 0
+    - not ansible_check_mode
+
+# Archivo OCI con varias imágenes (los seis IDE además de VS Code): una llamada por archivo con los IDE que faltan.
+- name: Importar el archivo OCI de estaciones en los workers de la UPV (con control de disco)
+  ansible.builtin.command:
+    argv: "{{ ['bash', actaas_import_oci_script, actaas_images_dir ~ '/' ~ item.0,
+              actaas_images_dir ~ '/' ~ (item.0 | regex_replace('\\.oci\\.tar$', '.sizes.json')),
+              item.1 | map(attribute='oci_ide') | join(' ')] + actaas_image_nodes }}"
+  environment:
+    KUBECONFIG: "{{ actaas_kubeconfig }}"
+  loop: "{{ actaas_images_missing | selectattr('oci_ide', 'defined') | groupby('file') }}"
+  loop_control:
+    label: "{{ item.0 }}"
+  changed_when: true
+  when:
+    - actaas_platform != 'minikube'
+    - actaas_images_import | bool
+    - actaas_image_nodes | length > 0
+    - not ansible_check_mode
+
+- name: Cargar el archivo OCI de estaciones en Minikube (ctr import y referencia por digest)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    minikube -p {{ actaas_minikube_profile }} cp {{ (actaas_images_dir ~ '/' ~ item.0) | quote }} /tmp/actaas-oci.tar
+    minikube -p {{ actaas_minikube_profile }} ssh -- sudo ctr -n k8s.io images import --platform linux/amd64 /tmp/actaas-oci.tar
+    {% for i in item.1 %}
+    minikube -p {{ actaas_minikube_profile }} ssh -- sudo ctr -n k8s.io images tag --force {{ i.ref }} {{ i.ref.split(':')[0:-1] | join(':') }}@{{ i.digest }}
+    {% endfor %}
+    minikube -p {{ actaas_minikube_profile }} ssh -- rm -f /tmp/actaas-oci.tar
+  args:
+    executable: /bin/bash
+  loop: "{{ actaas_images_missing | selectattr('oci_ide', 'defined') | groupby('file') }}"
+  loop_control:
+    label: "{{ item.0 }}"
+  changed_when: true
+  when:
+    - actaas_platform == 'minikube'
+    - actaas_images_import | bool
+    - not ansible_check_mode
+

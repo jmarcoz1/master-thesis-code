@@ -1,0 +1,28 @@
+---
+# Despliegue completo de la CI de Jenkins y de exam-ci sobre el clúster UPV ya desplegado
+# (deploy-upv.sh, HTTPS, endurecimiento y motor de red). Orden: Jenkins, base de exam-ci, entrega, SSO, estaciones, catálogo.
+- name: Jenkins CI y corrección de exámenes en ACTaaS
+  hosts: control
+  gather_facts: true
+  roles:
+    - role: preflight
+      tags: [always]
+    - role: jenkins_ci
+      tags: [jenkins]
+    - role: exam_ci_base
+      tags: [exam_ci, base]
+    - role: exam_ci_entrega
+      tags: [exam_ci, entrega]
+    - role: exam_ci_sso
+      tags: [exam_ci, sso]
+    - role: exam_ci_workstations
+      tags: [exam_ci, workstations]
+    - role: exam_ci_catalogue
+      tags: [exam_ci, catalogue]
+
+- name: Herramientas del nodo de control
+  hosts: control
+  gather_facts: true
+  tags: [never, k9s]
+  roles:
+    - role: k9s

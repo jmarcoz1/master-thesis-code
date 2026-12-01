@@ -1,0 +1,128 @@
+{
+  "codeblocks": {
+    "name": "CodeBlocks",
+    "description": "C and C++ development with GCC.",
+    "image": "actaas.local/codeblocks:upv-20261123@sha256:da0a90bf93ca7d1be5ad209b19f8a47f8ff461711ca42e72eca32fda33c41dd1",
+    "chartValues": "values-codeblocks.yaml",
+    "remote": {
+      "protocol": "rdp",
+      "port": 3389,
+      "parameters": {
+        "security": "rdp",
+        "ignore-cert": "true",
+        "resize-method": "display-update",
+        "disable-audio": "true",
+        "color-depth": "24",
+        "disable-glyph-caching": "true"
+      }
+    }
+  },
+  "vscode": {
+    "name": "Visual Studio Code",
+    "description": "General-purpose source editor and terminal.",
+    "image": "actaas.local/vscode:upv-20261123@sha256:91d24bed8e5e573d3ec6551d325789259e1635e3197de5801595669335c6d896",
+    "chartValues": "values-vscode.yaml",
+    "remote": {
+      "protocol": "rdp",
+      "port": 3389,
+      "parameters": {
+        "security": "rdp",
+        "ignore-cert": "true",
+        "resize-method": "display-update",
+        "disable-audio": "true",
+        "color-depth": "24",
+        "disable-glyph-caching": "true"
+      }
+    }
+  },
+  "spyder": {
+    "name": "Spyder",
+    "description": "Scientific Python development with Qt.",
+    "image": "actaas.local/spyder:upv-20261123@sha256:0471c808f59bc40e62db74d40ea03948fddb69e64cd106b7a7f3cb903b04551d",
+    "chartValues": "values-spyder.yaml",
+    "remote": {
+      "protocol": "rdp",
+      "port": 3389,
+      "parameters": {
+        "security": "rdp",
+        "ignore-cert": "true",
+        "resize-method": "display-update",
+        "disable-audio": "true",
+        "color-depth": "24",
+        "disable-glyph-caching": "true"
+      }
+    }
+  },
+  "jupyter": {
+    "name": "Jupyter Notebooks",
+    "description": "Python notebooks in the workstation browser.",
+    "image": "actaas.local/jupyter:upv-20261123@sha256:edba37974775a2a1aff7eddca835a0400678bb0da9eff3bd9b4be5507c2fbb7d",
+    "chartValues": "values-jupyter.yaml",
+    "remote": {
+      "protocol": "rdp",
+      "port": 3389,
+      "parameters": {
+        "security": "rdp",
+        "ignore-cert": "true",
+        "resize-method": "display-update",
+        "disable-audio": "true",
+        "color-depth": "24",
+        "disable-glyph-caching": "true"
+      }
+    }
+  },
+  "bluej": {
+    "name": "BlueJ",
+    "description": "Java teaching environment, version 5.3.0.",
+    "image": "actaas.local/bluej:upv-20261123@sha256:abdcd79ba4bdff79ae3a41669e5bbfd14a76d451351e36b810712955ffe591fb",
+    "chartValues": "values-bluej.yaml",
+    "remote": {
+      "protocol": "rdp",
+      "port": 3389,
+      "parameters": {
+        "security": "rdp",
+        "ignore-cert": "true",
+        "resize-method": "display-update",
+        "disable-audio": "true",
+        "color-depth": "24",
+        "disable-glyph-caching": "true"
+      }
+    }
+  },
+  "eclipse": {
+    "name": "Eclipse",
+    "description": "Java IDE, Eclipse 2024-03.",
+    "image": "actaas.local/eclipse:upv-20261123@sha256:b937226b15f0b9b9cc1bc191425ba38dc94237dbad52dba0342c9d5f65ec69f2",
+    "chartValues": "values-eclipse.yaml",
+    "remote": {
+      "protocol": "rdp",
+      "port": 3389,
+      "parameters": {
+        "security": "rdp",
+        "ignore-cert": "true",
+        "resize-method": "display-update",
+        "disable-audio": "true",
+        "color-depth": "24",
+        "disable-glyph-caching": "true"
+      }
+    }
+  },
+  "geany": {
+    "name": "Geany",
+    "description": "Lightweight C, C++ and Python editor with GCC.",
+    "image": "actaas.local/geany:upv-20261123@sha256:4518d3c99b1048eb996d4194fa13f6f145e5f1d4290aedacf3a5f19540fbfb49",
+    "chartValues": "values-geany.yaml",
+    "remote": {
+      "protocol": "rdp",
+      "port": 3389,
+      "parameters": {
+        "security": "rdp",
+        "ignore-cert": "true",
+        "resize-method": "display-update",
+        "disable-audio": "true",
+        "color-depth": "24",
+        "disable-glyph-caching": "true"
+      }
+    }
+  }
+}

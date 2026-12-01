@@ -1,0 +1,47 @@
+---
+# Despliegue completo en una sola orden: plataforma base, Jenkins CI y exam-ci.
+#   ansible-playbook -i inventory/<upv|minikube> playbooks/full.yml [--check --diff]
+- name: ACTaaS completo
+  hosts: control
+  gather_facts: true
+  roles:
+    - role: preflight
+      tags: [always]
+    - role: actaas_secrets
+      tags: [platform, secrets]
+    - role: actaas_storage
+      tags: [platform, storage]
+    - role: actaas_images
+      tags: [platform, images]
+    - role: actaas_pki
+      tags: [platform, pki]
+    - role: actaas_core
+      tags: [platform, core]
+    - role: actaas_catalogue
+      tags: [platform, catalogue]
+    - role: actaas_kubeapps
+      tags: [platform, kubeapps]
+      when: actaas_kubeapps_enabled | default(false) | bool
+    - role: actaas_apiserver_oidc
+      tags: [platform, oidc]
+      when: actaas_apiserver_oidc_enabled | default(false) | bool
+    - role: actaas_edge
+      tags: [platform, edge]
+    - role: actaas_keycloak
+      tags: [platform, keycloak]
+    - role: actaas_monitoring
+      tags: [platform, monitoring]
+    - role: actaas_netpol
+      tags: [platform, netpol]
+    - role: jenkins_ci
+      tags: [jenkins]
+    - role: exam_ci_base
+      tags: [exam_ci, base]
+    - role: exam_ci_entrega
+      tags: [exam_ci, entrega]
+    - role: exam_ci_sso
+      tags: [exam_ci, sso]
+    - role: exam_ci_workstations
+      tags: [exam_ci, workstations]
+    - role: exam_ci_catalogue
+      tags: [exam_ci, catalogue]

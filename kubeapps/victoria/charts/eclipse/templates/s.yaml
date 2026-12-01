@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Values.podName }}-service-eclipse
+  labels: {app.kubernetes.io/part-of: actaas, app.kubernetes.io/component: kubeapps-workstation}
+spec:
+  selector:
+    app: {{ .Values.podName }}-eclipse
+  ports:
+    - name: "rdp"
+      protocol: TCP
+      port: 3389
+      targetPort: 3389
+  type: ClusterIP
